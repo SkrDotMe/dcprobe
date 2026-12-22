@@ -43,6 +43,18 @@ Without make: `cc -O2 -o dcprobe src/*.c`. `make static` builds
 `dcprobe-static`, one file that runs on any distribution with the same
 processor architecture, if the static libc is installed.
 
+### Optional: libraries for testing
+
+**You can skip this.** Building with `make`, installing and using dcprobe do not need it.
+Only `make test` and `make debug` use AddressSanitizer and
+UndefinedBehaviorSanitizer, which look for memory errors. If the linker then says
+`cannot find libasan.so`, install them:
+
+| System | Command |
+|---|---|
+| Fedora, RHEL, Rocky, Alma | `sudo dnf install libasan libubsan` |
+| Debian, Ubuntu | `sudo apt install build-essential`, which has them |
+
 ## Usage
 
 ```sh
