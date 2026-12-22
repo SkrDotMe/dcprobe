@@ -112,7 +112,7 @@ Press `t` and go through them with the arrow keys. `Enter` keeps the one on the
 screen, `Esc` brings the old one back. It is saved in
 `~/.config/dcprobe/config`.
 
-![The same moment in twelve themes](screenshots/themes.png)
+![The same moment in twelve themes](screenshots/themes.jpg)
 
 | Theme | |
 |---|---|
