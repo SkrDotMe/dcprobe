@@ -24,11 +24,14 @@ static const char HELP[] =
     "  -w, --write FILE       also write the packets to a pcapng file\n"
     "  -p, --print            one line per packet instead of windows\n"
     "  -j, --json             one JSON object per event and conversation\n"
-    "  -c, --count N          stop after N packets (with -p, -j or -w)\n"
+    "      --report           one JSON report about everything, at the end\n"
+    "  -c, --count N          stop after N packets (with -p, -j, -q or --report)\n"
     "  -q, --quiet            no windows and no output, only write (with -w)\n"
     "  -m, --memory MB        memory for packets, oldest are dropped (default 256)\n"
     "  -t, --theme NAME       color theme, see --themes\n"
     "      --themes           list the themes\n"
+    "      --known FILE       where to remember who usually talks with whom\n"
+    "      --no-known         do not remember, and do not tell what is new\n"
     "  -l, --list             list the interfaces\n"
     "      --demo             made-up traffic\n"
     "      --colors N         0, 16, 256 or 24bit; normally detected\n"
@@ -39,7 +42,7 @@ static const char HELP[] =
     "Filter words must all match: github  dns|quic  !https  app:firefox  port:443\n"
     "host:10.0.0.0/8  bytes>1M  time>10  is:failed\n";
 
-enum { M_UI, M_PRINT, M_JSON, M_QUIET };
+enum { M_UI, M_PRINT, M_JSON, M_QUIET, M_REPORT };
 static Filter filter;
 
 static void print_packet(const Pkt *p)
@@ -75,36 +78,17 @@ static void print_packet(const Pkt *p)
     putchar('\n');
 }
 
-static void json_time(i64 t) { printf("%lld.%06lld", (long long)(t / SEC), (long long)(t % SEC / 1000)); }
-
-static void json_flow_part(const Flow *f)
-{
-    char x[96];
-    printf(",\"id\":%u,\"proto\":", f->id);
-    json_str(stdout, proto_name(f->proto));
-    printf(",\"service\":");
-    json_str(stdout, f->svc);
-    printf(",\"from\":");
-    json_str(stdout, addr_str(&f->a, x, sizeof x));
-    if (f->ap) printf(",\"from_port\":%d", f->ap);
-    printf(",\"to\":");
-    json_str(stdout, addr_str(&f->b, x, sizeof x));
-    if (f->bp) printf(",\"to_port\":%d", f->bp);
-    if (f->name[0] || (f->hb && f->hb->name[0])) { printf(",\"to_name\":"); json_str(stdout, f->name[0] ? f->name : f->hb->name); }
-    if (f->app[0]) { printf(",\"program\":"); json_str(stdout, f->app); if (f->pid) printf(",\"pid\":%d", f->pid); }
-}
-
 static void json_event(const Event *e)
 {
     static const char *sv[] = { "info", "note", "warning", "alert" };
     if (e->flow && !filter_match(&filter, e->flow)) return;
     printf("{\"ts\":");
-    json_time(e->t);
+    json_time(stdout, e->t);
     printf(",\"type\":\"event\",\"level\":\"%s\",\"kind\":", sv[e->sev]);
     json_str(stdout, e->kind);
     printf(",\"text\":");
     json_str(stdout, e->text);
-    if (e->flow) json_flow_part(e->flow);
+    if (e->flow) { putchar(','); json_flow_who(stdout, e->flow); }
     puts("}");
 }
 
@@ -113,16 +97,24 @@ static void json_flow(Flow *f)
     f->json_done = true;
     if (!filter_match(&filter, f)) return;
     printf("{\"ts\":");
-    json_time(f->t0);
-    printf(",\"type\":\"conversation\"");
-    json_flow_part(f);
-    printf(",\"state\":");
-    json_str(stdout, state_name[f->state]);
-    printf(",\"seconds\":%.6f,\"packets_out\":%llu,\"packets_in\":%llu,\"bytes_out\":%llu,\"bytes_in\":%llu,\"resent\":%u", (double)(f->t1 - f->t0) / 1e9,
-           (unsigned long long)f->pkts[0], (unsigned long long)f->pkts[1], (unsigned long long)f->bytes[0], (unsigned long long)f->bytes[1], f->retr);
-    if (f->rtt) printf(",\"rtt_ms\":%.3f", (double)f->rtt / 1e6);
-    if (f->tlsver) { printf(",\"tls\":"); json_str(stdout, tls_ver(f->tlsver)); }
+    json_time(stdout, f->t0);
+    printf(",\"type\":\"conversation\",");
+    json_flow_all(stdout, f);
     puts("}");
+}
+
+static void report_end_flow(Flow *f) { if (filter_match(&filter, f)) report_flow(f); }
+
+/* Events wait a while, because the program is often found a little later. */
+static void report_sweep(bool all)
+{
+    static u32 next;                                        /* counts also the dropped ones */
+    if (next < S.evdropped) next = S.evdropped;
+    for (; next - S.evdropped < (u32)S.nev; next++) {
+        const Event *e = &S.ev[next - S.evdropped];
+        if (!all && S.t1 - e->t < 5 * SEC) break;
+        if (e->flow ? filter_match(&filter, e->flow) : !filter.n) report_event(e);
+    }
 }
 
 static void json_sweep(bool all)
@@ -159,16 +151,17 @@ static void load_config(const struct dk_config *shared)
 
 int main(int argc, char **argv)
 {
-    enum { O_THEMES = 1000, O_DEMO, O_COLORS, O_ASCII, O_NOMOUSE };
+    enum { O_THEMES = 1000, O_DEMO, O_COLORS, O_ASCII, O_NOMOUSE, O_REPORT, O_KNOWN, O_NOKNOWN };
     static const struct option lo[] = {
         { "interface", 1, 0, 'i' }, { "read", 1, 0, 'r' }, { "write", 1, 0, 'w' }, { "print", 0, 0, 'p' }, { "json", 0, 0, 'j' },
         { "count", 1, 0, 'c' }, { "quiet", 0, 0, 'q' }, { "memory", 1, 0, 'm' }, { "theme", 1, 0, 't' }, { "themes", 0, 0, O_THEMES },
         { "list", 0, 0, 'l' }, { "demo", 0, 0, O_DEMO }, { "colors", 1, 0, O_COLORS }, { "ascii", 0, 0, O_ASCII },
+        { "report", 0, 0, O_REPORT }, { "known", 1, 0, O_KNOWN }, { "no-known", 0, 0, O_NOKNOWN },
         { "no-mouse", 0, 0, O_NOMOUSE }, { "help", 0, 0, 'h' }, { "version", 0, 0, 'V' }, { 0, 0, 0, 0 } };
-    const char *iface = NULL, *file = NULL, *out = NULL, *theme = NULL;
+    const char *iface = NULL, *file = NULL, *out = NULL, *theme = NULL, *known = NULL;
     char words[512] = "", ifbuf[40], err[200];
     int mode = M_UI, c, colors = -1;
-    bool no_mouse = false;
+    bool no_mouse = false, no_known = false;
     struct dk_config shared;
     u64 count = 0, memory = 256;
     bool demo = false;
@@ -188,6 +181,9 @@ int main(int argc, char **argv)
             break;
         }
         case 't': theme = optarg; break;
+        case O_REPORT: mode = M_REPORT; break;
+        case O_KNOWN: known = optarg; break;
+        case O_NOKNOWN: no_known = true; break;
         case O_THEMES:
             user_home();
             themes_load(&shared);
@@ -243,12 +239,20 @@ int main(int argc, char **argv)
             return 1;
         }
     }
+    /* A capture file is usually from somewhere else, so it is compared only when asked. */
+    char cfg[400], word[16];
+    if (!known && home_config(cfg, sizeof cfg) && dk_get(cfg, "known", word, sizeof word) && (!strcmp(word, "off") || !strcmp(word, "no"))) no_known = true;
+    if (!no_known && (known || !file) && mode != M_QUIET && !known_open(known, demo)) {
+        if (known) die("%s is not a file that --known made", known);
+        fputs("dcprobe: the file of usual connections cannot be read, new ones are not told\n", stderr);
+    }
     if (file && !reader_open(&rd, file)) die("%s", rd.err);
     if (out && !writer_open(&wr, out, false)) die(errno == EEXIST ? "%s exists already, choose another name" : "cannot write %s", out);
 
     if (mode == M_UI) {
         UiOpts o = { iface, file, words, demo, file ? &rd : NULL, out ? &wr : NULL };
         int rc = ui_run(&o);
+        known_close(false);
         if (out && !writer_close(&wr)) { fprintf(stderr, "dcprobe: writing %s failed\n", out); rc = 1; }
         return rc;
     }
@@ -256,6 +260,8 @@ int main(int argc, char **argv)
     /* Plain modes: no windows, packets are forgotten soon after they are shown. */
     bool tty = isatty(1);
     if (mode == M_JSON) { S.on_event = json_event; S.on_flow_end = json_flow; }
+    if (mode == M_REPORT) { S.on_flow_end = report_end_flow; report_begin(); }
+    if (mode == M_REPORT && live) fprintf(stderr, "Watching %s, Ctrl-C ends and writes the report\n", iface);
     if (mode == M_QUIET) fprintf(stderr, "Writing to %s, stop with Ctrl-C\n", out);
     i64 fast = demo && count ? now_real() : 0;              /* a wanted number of packets needs no waiting */
     if (demo) demo_start(now_real());
@@ -293,10 +299,19 @@ int main(int argc, char **argv)
             if (out) fflush(wr.f);
         }
         if (mode == M_JSON) json_sweep(false);
+        if (mode == M_REPORT) report_sweep(false);
         if (tty || !file) fflush(stdout);
     }
-    if (mode == M_JSON) json_sweep(true);
     if (live) cap_stats();
+    known_close(true);
+    if (mode == M_JSON) json_sweep(true);
+    if (mode == M_REPORT) {
+        char src[300];
+        snprintf(src, sizeof src, "%s%.250s", live ? "interface " : file ? "" : "demo", live ? iface : file ? file : "");
+        report_sweep(true);
+        for (int i = 0; i < S.nflows; i++) report_end_flow(S.flows[i]);
+        if (!report_write(stdout, src, words)) rc = 1;
+    }
     if (S.drops) fprintf(stderr, "dcprobe: %llu packets were lost because the computer was too busy\n", (unsigned long long)S.drops);
     if (mode == M_QUIET) fprintf(stderr, "%llu packets written\n", (unsigned long long)wr.count);
     if (out && !writer_close(&wr)) { fprintf(stderr, "dcprobe: writing %s failed\n", out); rc = 1; }

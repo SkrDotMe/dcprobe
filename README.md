@@ -18,6 +18,9 @@ begins at the other end:
   connections, failing or slow name lookups, passwords sent without
   encryption, old TLS, lost packets, port scans. The journal explains each one
   and what to do about it.
+* **What is new.** dcprobe learns which programs talk with whom, and tells when
+  a program uses the network for the first time, connects somewhere it never
+  has, or gets a visitor that it has not had.
 * **Names, not numbers.** They come from the traffic itself: DNS replies, TLS
   and QUIC hellos, HTTP. dcprobe never sends anything to the network.
 * **Drag over the traffic** to see only what happened then.
@@ -65,6 +68,8 @@ dcprobe capture.pcap          # open a file from tcpdump or Wireshark
 sudo dcprobe -w day.pcapng    # watch and write to a file
 sudo dcprobe -p dns           # one line per packet, like tcpdump
 sudo dcprobe -j > log.json    # events and conversations as JSON, like Zeek
+dcprobe day.pcapng --report > report.json   # one JSON report about everything
+sudo timeout 60 dcprobe --report app:firefox   # what did Firefox do in a minute?
 ssh host sudo tcpdump -Uw - 'not port 22' | dcprobe -r -
 ```
 
@@ -75,10 +80,12 @@ ssh host sudo tcpdump -Uw - 'not port 22' | dcprobe -r -
 | `-w`, `--write FILE` | also write the packets to a pcapng file |
 | `-p`, `--print` | one line per packet; default without a terminal |
 | `-j`, `--json` | one JSON object per event and conversation |
-| `-c`, `--count N` | stop after N packets, with `-p`, `-j` or `-q` |
+| `--report` | one JSON report about everything, at the end |
+| `-c`, `--count N` | stop after N packets, with `-p`, `-j`, `-q` or `--report` |
 | `-q`, `--quiet` | only write, with `-w` |
 | `-m`, `--memory MB` | memory for packets, the oldest are dropped (default 256) |
 | `-t`, `--theme NAME`, `--themes` | color theme, list of themes |
+| `--known FILE`, `--no-known` | where to remember what is usual, or do not remember |
 | `-l`, `--list` | list the interfaces |
 | `--demo` | made-up traffic |
 | `--colors N` | `0`, `16`, `256` or `24bit`; normally detected |
@@ -96,6 +103,7 @@ ssh host sudo tcpdump -Uw - 'not port 22' | dcprobe -r -
 | `+` `-` | longer or shorter time in the traffic window |
 | `e` | journal: only findings |
 | `w` | save the shown packets |
+| `R` | write a JSON report about the shown conversations |
 | `Space` | pause; packets during the pause are not kept |
 | `i`, `t` | interface, theme |
 | `x`, `?`, `q` | forget everything, help, quit |
@@ -116,7 +124,46 @@ Words separated by spaces must all match. `!` means not, `|` means or.
 | `app:ssh` `host:example.com` `proto:udp` | only that column |
 | `host:10.0.0.0/8` `port:443` `port<1024` | network, port |
 | `bytes>1M` `time>10` | large, long (seconds) |
-| `is:failed` | also `open`, `done`, `refused`, `cut`, `unanswered`, `in`, `out`, `slow`, `encrypted`, `plain`, `lossy` |
+| `is:failed` | also `open`, `done`, `refused`, `cut`, `unanswered`, `in`, `out`, `slow`, `encrypted`, `plain`, `lossy`, `new` |
+
+### Report
+
+`--report` writes one JSON object when the file ends or you stop with `Ctrl-C`;
+`R` does the same in the windows. It has the totals, the findings with
+explanations, every program with the hosts it talked with most, the 100 largest
+hosts, the services, and the 50 largest conversations. A filter limits all of it.
+Use `-j` when you want every conversation.
+
+```sh
+dcprobe day.pcapng --report | jq -r '.programs[] | "\(.name) \(.bytes_received)"'
+```
+
+`bytes_sent` and `bytes_received` are as seen from this computer. A `name` that
+is not known is `null`.
+
+## What is new
+
+For the first hour of watching, in one or many runs, dcprobe only learns. After
+that the findings tell about things seen for the first time, and `is:new` shows
+those conversations.
+
+* Servers are remembered by the owner of the name, `example.com` for
+  `www.example.com`, and those without a name by their network.
+* A program that talks with more than 30 of them, such as a browser, is
+  remembered only as one that talks with anybody. New servers of it are not told,
+  and the list is thrown away.
+* The servers that a new program contacts in its first ten minutes are in the
+  journal, but not in the findings.
+* What has not been seen in 180 days is forgotten.
+* Only conversations whose program is found can be compared, so very short ones
+  may be missed. What happened during the hour of learning counts as usual.
+
+The memory is `~/.local/state/dcprobe/known`, a text file that only you can
+read. **It tells which servers your programs use.** Delete it to begin again. To
+turn this off, use `--no-known`, or put `known = off` in `~/.config/dcprobe/config`.
+
+Capture files are compared only with `--known FILE`, because they are often from
+another computer. That also learns from them.
 
 ## Themes
 

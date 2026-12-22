@@ -225,6 +225,7 @@ void user_home(void)
         if (n >= 6 && (uid_t)strtoul(fld[2], NULL, 10) == getuid()) {
             setenv("HOME", fld[5], 1);
             unsetenv("XDG_CONFIG_HOME");
+            unsetenv("XDG_STATE_HOME");
             break;
         }
     }

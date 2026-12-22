@@ -25,8 +25,13 @@ One line per packet instead of windows.
 .BR \-j ", " \-\-json
 One JSON object per event and finished conversation.
 .TP
+.B \-\-report
+One JSON report at the end: totals, findings, programs, hosts, services and the
+largest conversations.
+.TP
 .BR \-c ", " \-\-count " \fIN\fR"
-Stop after N packets, with \fB\-p\fR, \fB\-j\fR or \fB\-q\fR.
+Stop after N packets, with \fB\-p\fR, \fB\-j\fR, \fB\-q\fR or
+\fB\-\-report\fR. A report can include a few more that were read at the same time.
 .TP
 .BR \-q ", " \-\-quiet
 Only write, with \fB\-w\fR.
@@ -36,6 +41,13 @@ Memory for packets; the oldest are dropped. Default 256.
 .TP
 .BR \-t ", " \-\-theme " \fINAME\fR"
 Color theme. \fB\-\-themes\fR lists them.
+.TP
+.BR \-\-known " \fIFILE\fR"
+Remember in this file which programs usually talk with whom. Needed to compare
+and learn from capture files; otherwise they are not compared.
+.TP
+.B \-\-no\-known
+Do not remember, and do not tell what is new.
 .TP
 .BR \-l ", " \-\-list
 List the interfaces.
@@ -57,7 +69,11 @@ Press \fB?\fR in the program.
 .SH FILES
 .TP
 .I ~/.config/dcprobe/config
-The chosen theme. It goes before the shared one.
+The chosen theme. It goes before the shared one. \fBknown = off\fR turns off
+remembering what is usual.
+.TP
+.I ~/.local/state/dcprobe/known
+Which programs usually talk with whom. Delete it to begin again.
 .TP
 .I ~/.config/dc/config
 Optional settings shared by the dc programs:
@@ -70,6 +86,7 @@ Optional settings shared by the dc programs:
 sudo dcprobe
 dcprobe capture.pcap 'dns|quic' is:slow
 sudo dcprobe \-p port:443
+dcprobe capture.pcap \-\-report > report.json
 .fi
 .SH SEE ALSO
 .BR tcpdump (8)

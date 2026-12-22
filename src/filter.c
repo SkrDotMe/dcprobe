@@ -10,7 +10,7 @@ static const struct { const char *name; u8 key; } keys[] = {
     { "port", F_PORT }, { "proto", F_PROTO }, { "service", F_PROTO }, { "is", F_IS }, { "bytes", F_BYTES }, { "size", F_BYTES }, { "time", F_TIME },
 };
 static const char *is_words[] = { "open", "opening", "done", "finished", "failed", "refused", "cut", "unanswered",
-                                  "in", "out", "slow", "encrypted", "plain", "lossy" };
+                                  "in", "out", "slow", "encrypted", "plain", "lossy", "new" };
 
 /* "github", "!dns", "app:firefox", "dns|quic", "port:443", "host:10.0.0.0/8",
    "bytes>1M", "time>10", "is:failed". */
@@ -62,7 +62,7 @@ bool filter_parse(const char *s, Filter *f)
             if (key == F_IS) {
                 bool ok = false;
                 for (int i = 0; i < LEN(is_words); i++) ok |= !strncasecmp(is_words[i], a->val, strlen(a->val));
-                if (!ok) { snprintf(f->err, sizeof f->err, "is: open, failed, refused, in, out, slow, encrypted, plain, lossy"); return false; }
+                if (!ok) { snprintf(f->err, sizeof f->err, "is: open, failed, refused, in, out, slow, encrypted, plain, lossy, new"); return false; }
             }
             if ((key == F_ANY || key == F_HOST) && !addr_parse(v, &a->net, &a->bits)) a->net.v = 0;
         }
@@ -90,6 +90,7 @@ static bool is_word(const Flow *f, const char *v)
     case 'e': return f->encrypted;
     case 'p': return !f->encrypted && f->pay[0] + f->pay[1] > 0;
     case 'l': return f->retr > 0;
+    case 'n': return f->isnew;
     }
     return false;
 }

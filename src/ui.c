@@ -4,6 +4,7 @@
 #include "dckit.h"
 #include <ctype.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
 #include <strings.h>
@@ -13,7 +14,7 @@
 enum { V_OVER, V_PKTS, V_WHO, V_LOG, NVIEW };
 enum { W_TRAFFIC, W_FIND, W_FLOWS, W_STORY, W_FACTS, W_PKTS, W_TREE, W_HEX, W_APPS, W_HOSTS, W_SVCS, W_DEVS, W_LOG, W_WHY, NWIN };
 enum { POP_NONE, POP_HELP, POP_THEME, POP_IFACE, POP_STREAM };
-enum { IN_NONE, IN_FILTER, IN_FIND, IN_SAVE };
+enum { IN_NONE, IN_FILTER, IN_FIND, IN_SAVE, IN_REPORT };
 enum { SORT_NEW, SORT_NAME, SORT_SVC, SORT_UP, SORT_DOWN, SORT_RTT, SORT_APP, NSORT };
 
 typedef struct { int x, y, w, h, sel, top, rows, first, count; bool on; } Win;
@@ -405,7 +406,7 @@ static void draw_traffic(void)
 
 static void draw_find(void)
 {
-    char t[40];
+    char t[64];
     Win *w = &win[W_FIND];
     int idx[200], n = 0;
     for (int i = S.nev - 1; i >= 0 && n < LEN(idx); i--)
@@ -413,7 +414,12 @@ static void draw_find(void)
     snprintf(t, sizeof t, "%u", S.findings);
     if (!frame(W_FIND, "Findings", S.findings ? t : "")) return;
     lay(w, 1, n);
-    if (!n) { empty(w, "Nothing unusual", "Problems show up here"); return; }
+    if (!n) {
+        if (known_left()) snprintf(t, sizeof t, "Learning what is usual, %d min to go", (known_left() + 59) / 60);
+        else snprintf(t, sizeof t, "Problems and new things show up here");
+        empty(w, "Nothing unusual", t);
+        return;
+    }
     for (int r = 0; r < w->rows && w->top + r < n; r++) {
         int i = w->top + r, y = w->y + 1 + r, at;
         const Event *e = &S.ev[idx[i]];
@@ -572,6 +578,7 @@ static void draw_facts(void)
     FACT("Sent", T->fg, "%s, %llu packets", fmt_bytes(f->bytes[0], c, sizeof c), (unsigned long long)f->pkts[0]);
     FACT("Received", T->fg, "%s, %llu packets", fmt_bytes(f->bytes[1], c, sizeof c), (unsigned long long)f->pkts[1]);
     if (f->rtt) FACT(f->bp == 53 ? "Last answer" : "Round trip", f->rtt > 150 * MSEC ? T->warn : T->fg, "%s", fmt_dur(f->rtt, c, sizeof c));
+    if (f->isnew) FACT("Usual", T->warn, "no, seen for the first time");
     if (f->retr) FACT("Sent again", T->warn, "%u packets", f->retr);
 #undef FACT
 }
@@ -874,7 +881,7 @@ static void draw_hints(void)
     char s[400];
     fill(0, y, scr_w, 1, T->bar);
     if (input) {
-        const char *p = input == IN_FILTER ? "Filter: " : input == IN_FIND ? "Find in bytes: " : "Save to: ";
+        const char *p = input == IN_FILTER ? "Filter: " : input == IN_FIND ? "Find in bytes: " : input == IN_REPORT ? "Report to: " : "Save to: ";
         x += text(x, y, 20, p, T->accent, T->bar, A_BOLD);
         int w = MAX(4, scr_w - x - 2), off = MAX(0, icur - w + 1);
         text(x, y, w, ibuf + off, T->fg, T->bar, 0);
@@ -915,6 +922,7 @@ static const char *help[] = {
     "#Doing things",
     "s|content of the conversation as text",
     "w|save the shown packets to a pcapng file",
+    "R|write a JSON report about the shown conversations",
     "Space|pause; packets during the pause are not kept",
     "i|choose the network interface",
     "t|choose the theme",
@@ -1174,6 +1182,31 @@ static void save_to(const char *path)
     else say(true, "Writing %s failed: %s", path, strerror(errno));
 }
 
+static void report_to(const char *path)
+{
+    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    FILE *f = fd < 0 ? NULL : fdopen(fd, "w");
+    if (!f) {
+        if (errno == EEXIST) say(true, "%s exists already. Choose another name.", path);
+        else say(true, "Cannot write %s: %s", path, strerror(errno));
+        if (fd >= 0) close(fd);
+        return;
+    }
+    refresh();
+    report_begin();
+    for (int i = 0; i < nlist; i++) report_flow(list[i]);
+    for (int i = 0; i < S.nev; i++) {
+        const Event *e = &S.ev[i];
+        if (in_range(e->t) && (e->flow ? e->flow->vis : !filter.n)) report_event(e);
+    }
+    char src[300];
+    snprintf(src, sizeof src, "%s%.250s", O->demo ? "demo" : O->file ? "" : "interface ", O->demo ? "" : O->file ? O->file : iface);
+    bool ok = report_write(f, src, fstr);
+    if (fclose(f)) ok = false;
+    if (ok) say(false, "Report about %d conversations is in %s", nlist, path);
+    else say(true, "Writing %s failed: %s", path, strerror(errno));
+}
+
 static void begin_input(int what, const char *s)
 {
     input = what;
@@ -1303,6 +1336,7 @@ static void input_key(int k)
         input = IN_NONE;
         if (was == IN_FILTER) set_filter(ibuf);
         else if (was == IN_FIND) { snprintf(find_str, sizeof find_str, "%.63s", ibuf); if (view != V_PKTS) go(V_PKTS); find_next(); }
+        else if (ibuf[0] && was == IN_REPORT) report_to(ibuf);
         else if (ibuf[0]) save_to(ibuf);
         return;
     }
@@ -1399,12 +1433,12 @@ static void normal_key(int k)
         follow = pl_dirty = true;
         refresh();
         break;
-    case 'w': {
+    case 'w': case 'R': {
         char s[64];
         time_t t = time(NULL);
         struct tm tm;
-        if (!localtime_r(&t, &tm) || !strftime(s, sizeof s, "dcprobe-%Y%m%d-%H%M%S.pcapng", &tm)) s[0] = 0;
-        begin_input(IN_SAVE, s);
+        if (!localtime_r(&t, &tm) || !strftime(s, sizeof s, k == 'w' ? "dcprobe-%Y%m%d-%H%M%S.pcapng" : "dcprobe-%Y%m%d-%H%M%S.json", &tm)) s[0] = 0;
+        begin_input(k == 'w' ? IN_SAVE : IN_REPORT, s);
         break;
     }
     }

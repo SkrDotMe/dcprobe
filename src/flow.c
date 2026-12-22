@@ -780,6 +780,7 @@ void store_tick(i64 t)
             event_add(t, SV_WARN, "dns", asks[i].f, W_DNSLOST, "Name server did not answer: %s", asks[i].q);
             asks[i].f = NULL;
         }
+    known_tick(t);
     if (S.nflows > MAX_FLOWS) {
         if (S.nflows > MAX_FLOWS * 2) while (chead != ctail) evict_chunk();
         purge(t);

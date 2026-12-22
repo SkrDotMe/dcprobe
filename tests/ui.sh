@@ -70,6 +70,11 @@ key C-u
 type out.pcapng
 key Enter
 see exists already
+key R
+key C-u
+type out.json
+key Enter
+see Report about
 X
 scene views "f.pcapng" <<'X' & p="$p $!"
 key 3
@@ -120,6 +125,11 @@ see DEMO
 key x
 see Packets
 X
+scene known "--demo --known k" <<'X' & p="$p $!"
+key 4
+key End
+see Learning what is usual
+X
 scene themes "f.pcapng --ascii" <<'X' & p="$p $!"
 key t
 key Down
@@ -136,6 +146,8 @@ rc=0
 for i in $p; do wait "$i" || rc=1; done
 [ "$(cat "$dir/.config/dcprobe/config")" = "theme = nord" ] || { echo "FAIL  theme was not saved"; rc=1; }
 "$bin" "$dir/out.pcapng" -p | wc -l | grep -q '^ *3000$' || { echo "FAIL  saved file"; rc=1; }
+grep -q '"packets":3000,' "$dir/out.json" || { echo "FAIL  report"; rc=1; }
+grep -q '^watched' "$dir/k" || { echo "FAIL  what is usual was not saved"; rc=1; }
 mkdir -p "$dir/.config/dc"; rm "$dir/.config/dcprobe/config"
 echo "theme = paper" > "$dir/.config/dc/config"
 scene shared "f.pcapng --ascii" <<'X' || rc=1

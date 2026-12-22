@@ -55,6 +55,20 @@ static void format(void)
 }
 
 static u32 seed = 12345;
+static void sites(void)
+{
+    static const char *t[][2] = {
+        { "www.Example.com", "example.com" }, { "example.com.", "example.com" }, { "a.b.example.co.uk", "example.co.uk" }, { "example.co.uk", "example.co.uk" },
+        { "me.github.io", "me.github.io" }, { "x.me.github.io", "me.github.io" }, { "nas", "nas" }, { "", "" }, { "...", "" }, { "a\tb.c", "a_b.c" }, { ".com", ".com" },
+    };
+    char s[64];
+    for (int i = 0; i < LEN(t); i++) {
+        known_site(t[i][0], s, sizeof s);
+        if (strcmp(s, t[i][1])) printf("site %s: %s\n", t[i][0], s);
+        OK(!strcmp(s, t[i][1]));
+    }
+}
+
 static u32 rnd(u32 n) { seed = seed * 1664525 + 1013904223; return (seed >> 8) % n; }
 
 /* Damages real packets in every way and lets the sanitizers watch. */
@@ -115,7 +129,7 @@ static void fuzz(void)
 int main(int argc, char **argv)
 {
     if (argc > 2) { seed = (u32)atoi(argv[2]) * 7919; fuzz(); }
-    else { crypto(); filters(); format(); }
+    else { crypto(); filters(); format(); sites(); }
     printf("%d checks, %d failed\n", checks, bad);
     return bad != 0;
 }

@@ -168,6 +168,7 @@ typedef struct Flow {
     u8 qtries;
     u8 app_tries;
     u32 app_saved;
+    bool judged, isnew;               /* compared with what is usual; not seen before */
     bool vis;                         /* passes the filter of the interface */
 } Flow;
 
@@ -238,6 +239,24 @@ typedef struct { int off, len; u8 dir; bool gap; } Piece;
 typedef struct { u8 *data; int n, cap; Piece *p; int np, capp; bool cut; } Stream;
 void stream_build(Flow *f, Stream *s, int limit);
 void stream_free(Stream *s);
+
+/* ---- known.c ----------------------------------------------------------- */
+
+bool known_open(const char *file, bool demo);  /* false: the file is something else */
+void known_tick(i64 t);
+void known_close(bool all);
+int known_left(void);                          /* seconds of learning to go */
+void known_site(const char *name, char *out, size_t size);
+
+/* ---- report.c ---------------------------------------------------------- */
+
+void json_time(FILE *o, i64 t);
+void json_flow_who(FILE *o, const Flow *f);
+void json_flow_all(FILE *o, const Flow *f);
+void report_begin(void);
+void report_flow(const Flow *f);
+void report_event(const Event *e);
+bool report_write(FILE *o, const char *source, const char *filter);
 
 /* ---- filter.c ---------------------------------------------------------- */
 
