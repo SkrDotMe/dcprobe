@@ -1,0 +1,68 @@
+.TH DCPROBE 1 "December 2026" "dcprobe 1.0.0" "User Commands"
+.SH NAME
+dcprobe \- see what your computer talks about on the network
+.SH SYNOPSIS
+.B dcprobe
+[\fIoptions\fR] [\fIFILE\fR] [\fIfilter words\fR]
+.SH DESCRIPTION
+Shows network traffic as conversations between programs and servers, tells
+about problems in plain words, and opens the packets when needed. Listens to
+an interface (needs root rights) or reads pcap and pcapng files.
+.SH OPTIONS
+.TP
+.BR \-i ", " \-\-interface " \fINAME\fR"
+Listen to this interface; \fBany\fR is all of them.
+.TP
+.BR \-r ", " \-\-read " \fIFILE\fR"
+Read a capture file; \fB\-\fR is standard input.
+.TP
+.BR \-w ", " \-\-write " \fIFILE\fR"
+Also write the packets to a pcapng file. An existing file is not replaced.
+.TP
+.BR \-p ", " \-\-print
+One line per packet instead of windows.
+.TP
+.BR \-j ", " \-\-json
+One JSON object per event and finished conversation.
+.TP
+.BR \-c ", " \-\-count " \fIN\fR"
+Stop after N packets, with \fB\-p\fR, \fB\-j\fR or \fB\-q\fR.
+.TP
+.BR \-q ", " \-\-quiet
+Only write, with \fB\-w\fR.
+.TP
+.BR \-m ", " \-\-memory " \fIMB\fR"
+Memory for packets; the oldest are dropped. Default 256.
+.TP
+.BR \-t ", " \-\-theme " \fINAME\fR"
+Color theme. \fB\-\-themes\fR lists them.
+.TP
+.BR \-l ", " \-\-list
+List the interfaces.
+.TP
+.B \-\-demo
+Made-up traffic, needs no root rights.
+.TP
+.BR \-\-colors " \fIN\fR"
+0, 16, 256 or 24bit.
+.TP
+.BR \-\-ascii ", " \-\-no\-mouse
+Plain ASCII drawing; leave the mouse to the terminal.
+.SH FILTER
+Words must all match; \fB!\fR means not and \fB|\fR means or. A word can be
+limited with \fBapp:\fR, \fBhost:\fR, \fBport:\fR, \fBproto:\fR, \fBis:\fR,
+\fBbytes>\fR and \fBtime>\fR.
+.SH KEYS
+Press \fB?\fR in the program.
+.SH FILES
+.TP
+.I ~/.config/dcprobe/config
+The chosen theme.
+.SH EXAMPLES
+.nf
+sudo dcprobe
+dcprobe capture.pcap 'dns|quic' is:slow
+sudo dcprobe \-p port:443
+.fi
+.SH SEE ALSO
+.BR tcpdump (8)
