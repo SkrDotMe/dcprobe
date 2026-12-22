@@ -1,6 +1,7 @@
 /* dcprobe - command line, plain output and JSON. */
 #define _GNU_SOURCE
 #include "dcprobe.h"
+#include "dckit.h"
 #include <errno.h>
 #include <getopt.h>
 #include <poll.h>
@@ -147,16 +148,13 @@ static void list_interfaces(void)
     puts("  any              all interfaces");
 }
 
-static void load_config(void)
+/* What all dc programs share, then the program's own file. */
+static void load_config(const struct dk_config *shared)
 {
-    char path[400], line[200];
-    if (!home_config(path, sizeof path)) return;
-    FILE *f = fopen(path, "re");
-    while (f && fgets(line, sizeof line, f)) {
-        line[strcspn(line, "\r\n")] = 0;
-        if (!strncmp(line, "theme=", 6) && theme_find(line + 6) >= 0) T = &themes[theme_find(line + 6)];
-    }
-    if (f) fclose(f);
+    char path[400], name[64];
+    if (shared->theme >= 0) theme_use(shared->theme);
+    if (shared->ascii > 0) term_ascii = true;
+    if (home_config(path, sizeof path) && dk_get(path, "theme", name, sizeof name) && theme_find(name) >= 0) theme_use(theme_find(name));
 }
 
 int main(int argc, char **argv)
@@ -170,6 +168,8 @@ int main(int argc, char **argv)
     const char *iface = NULL, *file = NULL, *out = NULL, *theme = NULL;
     char words[512] = "", ifbuf[40], err[200];
     int mode = M_UI, c, colors = -1;
+    bool no_mouse = false;
+    struct dk_config shared;
     u64 count = 0, memory = 256;
     bool demo = false;
 
@@ -189,13 +189,15 @@ int main(int argc, char **argv)
         }
         case 't': theme = optarg; break;
         case O_THEMES:
-            for (int i = 0; i < nthemes; i++) printf("%-10s %s\n", themes[i].name, themes[i].about);
+            user_home();
+            themes_load(&shared);
+            for (int i = 0; i < nthemes; i++) puts(theme_get(i)->name);
             return 0;
         case 'l': list_interfaces(); return 0;
         case O_DEMO: demo = true; break;
         case O_COLORS: colors = !strncmp(optarg, "24", 2) ? 1 << 24 : atoi(optarg); break;
         case O_ASCII: term_ascii = true; break;
-        case O_NOMOUSE: term_mouse = false; break;
+        case O_NOMOUSE: no_mouse = true; break;
         case 'h': fputs(HELP, stdout); return 0;
         case 'V': puts("dcprobe " VERSION); return 0;
         default: fputs("Try: dcprobe --help\n", stderr); return 2;
@@ -224,9 +226,13 @@ int main(int argc, char **argv)
     Writer wr = { 0 };
     bool live = !file && !demo;
     if (live && !cap_start()) die("could not start the helper process");
+    user_home();
+    themes_load(&shared);                                   /* after the rights of root are gone */
     if (theme && theme_find(theme) < 0) die("there is no theme called %s, see --themes", theme);
-    load_config();
-    if (theme) T = &themes[theme_find(theme)];
+    load_config(&shared);
+    if (theme) theme_use(theme_find(theme));
+    if (colors < 0 && term_colors && shared.color >= 0) term_colors = shared.color == 24 ? 1 << 24 : shared.color == 8 ? 256 : shared.color ? 16 : 0;
+    term_mouse = !no_mouse && shared.mouse != 0;
 
     store_init((mode == M_UI ? memory : MIN(memory, 64)) << 20);
     if (live) {

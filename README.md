@@ -108,13 +108,44 @@ Words separated by spaces must all match. `!` means not, `|` means or.
 
 ## Themes
 
-`t` shows them live and remembers the choice in `~/.config/dcprobe/config`.
+Press `t` and go through them with the arrow keys. `Enter` keeps the one on the
+screen, `Esc` brings the old one back. It is saved in
+`~/.config/dcprobe/config`.
 
 ![The same moment in twelve themes](screenshots/themes.png)
 
-`midnight` (default), `aurora`, `ember`, `forest`, `ocean`, `candy`, `slate`,
-`amber`, `phosphor`, `paper`, `snow`, `contrast`, and `terminal`, which uses
-the colors of your own terminal.
+| Theme | |
+|---|---|
+| `default` | the original dcprobe colors, on dark blue |
+| `midnight` | dark blue with clear colors |
+| `nord`, `gruvbox`, `dracula`, `solarized`, `tokyo-night`, `catppuccin`, `rose-pine` | the well-known palettes |
+| `ember` | glowing reds and yellows |
+| `paper`, `snow` | light: warm and cool |
+| `green`, `amber` | old monitors |
+| `contrast` | strong colors on black, the easiest to read |
+| `colorblind` | nothing depends on telling red from green |
+| `mono` | grays only |
+| `terminal` | the 16 colors and the background of your terminal |
+| `aurora`, `forest`, `candy`, `lagoon`, `neon`, `fjord`, `harvest` | more colorful ones |
+| `slate`, `teletext` | calm grays; bright colors on black, like on an old TV |
+
+## Settings shared by the dc programs
+
+This is optional. If you make the file `~/.config/dc/config`, all dc programs that
+know it take their theme from there, and choosing one in any of them changes it for
+all:
+
+```ini
+theme = nord
+background = theme   # or terminal: leave the background alone
+color = auto         # or none, 16, 256, true
+mouse = yes
+ascii = no
+```
+
+A theme on the command line or in the configuration file of dcprobe goes before
+it. Your own themes can be in `~/.config/dc/themes/NAME.theme`, with lines such as
+`background = #101418`; the names of the colors are in `dckit.h`.
 
 ## Root rights
 

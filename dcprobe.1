@@ -57,7 +57,14 @@ Press \fB?\fR in the program.
 .SH FILES
 .TP
 .I ~/.config/dcprobe/config
-The chosen theme.
+The chosen theme. It goes before the shared one.
+.TP
+.I ~/.config/dc/config
+Optional settings shared by the dc programs:
+.BR theme ,
+.BR background " (theme or terminal),"
+.BR color " (none, 16, 256 or true),"
+.BR mouse " and " ascii .
 .SH EXAMPLES
 .nf
 sudo dcprobe

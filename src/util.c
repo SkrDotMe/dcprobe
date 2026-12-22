@@ -212,29 +212,30 @@ bool read_line_file(const char *path, char *out, size_t size)
 }
 
 /* Under sudo $HOME may be root's, so look the user up in /etc/passwd. */
+/* With sudo, the settings are those of the user who runs it. */
+void user_home(void)
+{
+    char line[512];
+    if (!getenv("SUDO_UID")) return;
+    FILE *f = fopen("/etc/passwd", "re");
+    while (f && fgets(line, sizeof line, f)) {
+        char *p = line, *fld[7];
+        int n = 0;
+        while (n < 7 && p) fld[n++] = strsep(&p, ":\n");
+        if (n >= 6 && (uid_t)strtoul(fld[2], NULL, 10) == getuid()) {
+            setenv("HOME", fld[5], 1);
+            unsetenv("XDG_CONFIG_HOME");
+            break;
+        }
+    }
+    if (f) fclose(f);
+}
+
 bool home_config(char *out, size_t size)
 {
-    if (!out) return false;
-    char line[512], home[256] = "";
-    const char *env = getenv("HOME");
-    if (getenv("SUDO_UID")) {
-        FILE *f = fopen("/etc/passwd", "re");
-        while (f && fgets(line, sizeof line, f)) {
-            char *p = line, *fld[7];
-            int n = 0;
-            while (n < 7 && p) fld[n++] = strsep(&p, ":\n");
-            if (n >= 6 && (uid_t)strtoul(fld[2], NULL, 10) == getuid()) { snprintf(home, sizeof home, "%s", fld[5]); break; }
-        }
-        if (f) fclose(f);
-    }
-    if (!home[0] && env) snprintf(home, sizeof home, "%s", env);
-    if (home[0] != '/') return false;
-    snprintf(out, size, "%s/.config", home);
-    mkdir(out, 0755);
-    snprintf(out, size, "%s/.config/dcprobe", home);
-    mkdir(out, 0755);
-    snprintf(out, size, "%s/.config/dcprobe/config", home);
-    return true;
+    const char *home = getenv("HOME");
+    if (!home || home[0] != '/') return false;
+    return (size_t)snprintf(out, size, "%s/.config/dcprobe/config", home) < size;
 }
 
 void json_str(FILE *f, const char *s)

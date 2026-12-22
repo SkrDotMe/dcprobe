@@ -55,6 +55,7 @@ char *fmt_dur(i64 ns, char *out, size_t size);
 char *fmt_clock(i64 t, int digits, char *out, size_t size);
 const char *stristr(const char *hay, const char *needle);
 bool read_line_file(const char *path, char *out, size_t size);
+void user_home(void);
 bool home_config(char *out, size_t size);
 void json_str(FILE *f, const char *s);
 
@@ -297,14 +298,18 @@ void demo_run(i64 until);
 enum { A_BOLD = 1, A_DIM = 2, A_UNDER = 4, A_REV = 8, A_ITALIC = 16 };
 
 typedef struct {
-    const char *name, *about;
+    const char *name;
     u32 bg, panel, fg, dim, border, focus, title, selbg, selfg, bar, barfg, good, warn, bad, accent;
     u32 cat[NCAT];
 } Theme;
-extern const Theme themes[];
-extern const int nthemes;
-extern const Theme *T;
-int theme_find(const char *name);
+extern int nthemes;
+extern const Theme *T;                /* the one in use */
+struct dk_config;                     /* dckit.h */
+void themes_load(struct dk_config *shared); /* must be called before the others */
+const Theme *theme_get(int i);
+int theme_current(void);
+void theme_use(int i);
+int theme_find(const char *name);     /* or -1 */
 
 enum { K_NONE = 0, K_ESC = 27, K_UP = 0x110000, K_DOWN, K_LEFT, K_RIGHT, K_HOME, K_END, K_PGUP, K_PGDN,
        K_DEL, K_BTAB, K_F1, K_MOUSE, K_EOF };
