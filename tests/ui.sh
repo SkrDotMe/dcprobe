@@ -125,15 +125,26 @@ key t
 key Down
 key Down
 key Enter
-see ember
+see nord
 key t
 key Down
 key Escape
-see ember
+see nord
 X
 rc=0
+[ ! -e "$dir/.config/dc" ] || { echo "FAIL  shared settings were made"; rc=1; }
 for i in $p; do wait "$i" || rc=1; done
-[ "$(cat "$dir/.config/dcprobe/config")" = theme=ember ] || { echo "FAIL  theme was not saved"; rc=1; }
+[ "$(cat "$dir/.config/dcprobe/config")" = "theme = nord" ] || { echo "FAIL  theme was not saved"; rc=1; }
 "$bin" "$dir/out.pcapng" -p | wc -l | grep -q '^ *3000$' || { echo "FAIL  saved file"; rc=1; }
+mkdir -p "$dir/.config/dc"; rm "$dir/.config/dcprobe/config"
+echo "theme = paper" > "$dir/.config/dc/config"
+scene shared "f.pcapng --ascii" <<'X' || rc=1
+see paper
+key t
+key Down
+key Enter
+see saved for all dc programs
+X
+[ "$(cat "$dir/.config/dc/config")" = "theme = green" ] || { echo "FAIL  theme was not saved for all"; rc=1; }
 rm -rf "$dir"
 exit $rc

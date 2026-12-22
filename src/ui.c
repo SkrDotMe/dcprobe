@@ -1,6 +1,7 @@
 /* The windows. */
 #define _GNU_SOURCE
 #include "dcprobe.h"
+#include "dckit.h"
 #include <ctype.h>
 #include <errno.h>
 #include <poll.h>
@@ -58,7 +59,7 @@ static char iface[40];
 static double rate;
 
 static int pop, pop_sel, pop_top;
-static const Theme *theme_before;
+static int theme_before;
 static Iface ifs[64];
 static int nifs;
 static u64 if_prev[64];
@@ -953,20 +954,19 @@ static int pop_x, pop_y, pop_w, pop_rows;
 
 static void draw_theme(void)
 {
-    int w = MIN(62, scr_w - 2), h = MIN(nthemes + 2, scr_h - 4), x = scr_w - w - 2, y = 2;
+    int w = MIN(34, scr_w - 2), h = MIN(nthemes + 2, scr_h - 4), x = scr_w - w - 2, y = 2;
     pop_list(nthemes, h - 2);
-    T = &themes[pop_sel];
+    theme_use(pop_sel);
     pop_x = x; pop_y = y + 1; pop_w = w; pop_rows = h - 2;
     box(x, y, w, h, true, "Theme", "Enter keeps, Esc cancels");
     for (int r = 0; r < h - 2; r++) {
-        const Theme *t = &themes[pop_top + r];
+        const Theme *t = theme_get(pop_top + r);
         bool on = pop_top + r == pop_sel;
         u32 bg = on ? T->selbg : T->panel;
         fill(x + 1, y + 1 + r, w - 2, 1, bg);
         put(x + 2, y + 1 + r, on ? 0x25b8 : ' ', T->focus, bg, 0);
-        text(x + 4, y + 1 + r, 10, t->name, on ? T->selfg : T->fg, bg, on ? A_BOLD : 0);
-        for (int k = 0; k < NCAT; k++) put(x + 15 + k, y + 1 + r, 0x25a0, t->cat[k], t->panel, 0);
-        text(x + 24, y + 1 + r, w - 26, t->about, on ? T->selfg : T->dim, bg, 0);
+        text(x + 4, y + 1 + r, w - 6, t->name, on ? T->selfg : T->fg, bg, on ? A_BOLD : 0);
+        for (int k = 0; k < NCAT; k++) if (w == 34 && strlen(t->name) < 20) put(x + 25 + k, y + 1 + r, 0x25a0, t->cat[k], t->panel, 0);
     }
 }
 
@@ -1115,12 +1115,10 @@ static void set_lock(u32 id)
 
 static void save_theme(void)
 {
-    char path[400];
+    char path[400], how[100];
     if (!home_config(path, sizeof path)) return;
-    FILE *f = fopen(path, "we");
-    if (!f) { say(true, "The theme could not be saved: %s", strerror(errno)); return; }
-    fprintf(f, "theme=%s\n", T->name);
-    if (fclose(f)) say(true, "The theme could not be saved");
+    int rc = dk_save_theme(path, T->name, how, sizeof how);
+    say(rc != 0, "Theme %s, %s", T->name, how);
 }
 
 static void open_stream(void)
@@ -1332,13 +1330,14 @@ static void pop_key(int k)
     case K_END: pop_sel = 1 << 24; break;
     case 'x': if (pop == POP_STREAM) { stream_hex = !stream_hex; pop_sel = 0; } break;
     case 't': if (pop == POP_THEME) pop_sel = (pop_sel + 1) % nthemes; break;
+    case 'T': if (pop == POP_THEME) pop_sel = (pop_sel + nthemes - 1) % nthemes; break;
     case '\r': case '\n':
         if (pop == POP_THEME) save_theme();
         else if (pop == POP_IFACE) choose_iface(ifs[pop_sel].name);
         pop = POP_NONE;
         break;
     case K_ESC: case 'q': case '?': case 's': case 'i':
-        if (pop == POP_THEME) T = theme_before;
+        if (pop == POP_THEME) theme_use(theme_before);
         pop = POP_NONE;
         break;
     }
@@ -1381,7 +1380,7 @@ static void normal_key(int k)
     case '-': span_i = MAX(0, span_i - 1); break;
     case 'e': only_findings = !only_findings; selev = 0; win[W_LOG].sel = 0; go(V_LOG); break;
     case 's': open_stream(); break;
-    case 't': pop = POP_THEME; theme_before = T; pop_sel = (int)(T - themes); pop_top = 0; break;
+    case 't': pop = POP_THEME; pop_sel = theme_before = theme_current(); pop_top = 0; break;
     case '?': case 'h': case K_F1: pop = POP_HELP; pop_sel = pop_top = 0; break;
     case 'i':
         if (O->file || O->demo) { say(true, "There is no interface to choose when reading %s", O->file ? "a file" : "the demo"); break; }

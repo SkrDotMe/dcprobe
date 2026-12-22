@@ -2,6 +2,8 @@
    colors and themes. */
 #define _GNU_SOURCE
 #include "dcprobe.h"
+#define DCKIT_IMPLEMENTATION
+#include "dckit.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <langinfo.h>
@@ -12,57 +14,50 @@
 #include <termios.h>
 #include <unistd.h>
 
-/*         bg        panel     fg        dim       border    focus     title     selbg     selfg     bar       barfg     good      warn      bad       accent
+/* The themes and their order are those of all dc programs (dckit.h). These two
+   are the program's own: the look it has had from the beginning, and the colors
+   of the terminal.
+           bg        panel     fg        dim       border    focus     title     selbg     selfg     bar       barfg     good      warn      bad       accent
            web, names, remote, files, data, local, other */
-const Theme themes[] = {
-    { "midnight", "dark blue with clear colors (default)",
+static const Theme own[] = {
+    { "default",
       0x0b1020, 0x10172a, 0xd6deeb, 0x6b7a99, 0x2a3757, 0x5ccfe6, 0x9fb4d8, 0x24375f, 0xffffff, 0x18223c, 0xb8c7e6, 0x7fd88f, 0xffc66d, 0xff6b81, 0x5ccfe6,
       { 0x4f9dff, 0xb48cff, 0x3ddbb4, 0xffa657, 0xff7ab8, 0xd9d166, 0x7787a8 } },
-    { "aurora", "northern lights on black",
-      0x05080c, 0x0a1016, 0xd3e6e0, 0x5d7a76, 0x1c3a38, 0x3df5b0, 0x8fd6c4, 0x0f4a45, 0xffffff, 0x0c1f22, 0xa5d8cc, 0x57f287, 0xf4d35e, 0xff5d73, 0x3df5b0,
-      { 0x2ee6a6, 0xa06bff, 0x35c9ff, 0xf4a259, 0xff6fd8, 0xc6e84f, 0x5f8584 } },
-    { "ember", "glowing coals",
-      0x140a08, 0x1c0f0c, 0xf3dfd0, 0x94705f, 0x4a261c, 0xff8a3d, 0xe0ab8b, 0x5c2a18, 0xfff4e8, 0x2a1510, 0xe7bfa2, 0xb8d16a, 0xffc145, 0xff4d4d, 0xff8a3d,
-      { 0xff7b39, 0xffc857, 0xe85d75, 0xc98bdb, 0xf4a3a3, 0xb8c46a, 0x8f7364 } },
-    { "forest", "moss and bark",
-      0x0d140e, 0x131c14, 0xdbe5d0, 0x73866c, 0x2f4430, 0x9bd65c, 0xafc79c, 0x2f5130, 0xffffff, 0x1a281b, 0xc2d6b2, 0x8fe388, 0xe9c46a, 0xf4735e, 0x9bd65c,
-      { 0x79c267, 0xd4b45f, 0x5bc0a8, 0xe08e45, 0xc98fc0, 0x6fa8dc, 0x7d8b74 } },
-    { "ocean", "deep water",
-      0x04141f, 0x07202e, 0xd2ecf4, 0x5e8a9b, 0x17465c, 0x2ec4f0, 0x92cadd, 0x0e4f6e, 0xffffff, 0x0a2c3e, 0xaed8e6, 0x5fe0a5, 0xffd166, 0xff7470, 0x2ec4f0,
-      { 0x3a9be8, 0x9a8cff, 0x2fd6c3, 0xf7a072, 0xf284c0, 0xcfe06b, 0x6690a1 } },
-    { "candy", "pink and cyan on violet",
-      0x1a0f2e, 0x23163d, 0xf6e9ff, 0x9480b8, 0x4a3376, 0xff6ec7, 0xd9b8ff, 0x56327f, 0xffffff, 0x2f1e52, 0xe3cdfb, 0x72f1b8, 0xfede5d, 0xff5c7a, 0x36f9f6,
-      { 0x36c5f9, 0xff7edb, 0x72f1b8, 0xffa15c, 0xc792ff, 0xfede5d, 0x8f7db3 } },
-    { "slate", "calm grays",
-      0x1c1f24, 0x23272e, 0xd5d9e0, 0x7f8794, 0x3c434f, 0x8fb4e3, 0xb3bac6, 0x3a4657, 0xffffff, 0x2b3039, 0xc3cad5, 0x9cc78b, 0xe0c078, 0xe2777a, 0x8fb4e3,
-      { 0x7ba7d9, 0xb49ad6, 0x76bfae, 0xd9a16c, 0xd18fb0, 0xc2be78, 0x858d9a } },
-    { "amber", "an old monochrome screen",
-      0x0f0900, 0x150d00, 0xffb52e, 0x95661a, 0x4f3508, 0xffd070, 0xe09a20, 0x5a3b00, 0xffe3a6, 0x241700, 0xffc04d, 0xffd98a, 0xffe9bd, 0xfff6e0, 0xffd070,
-      { 0xffb52e, 0xb37a14, 0xffd98a, 0xd98f1c, 0x8a5c0c, 0xf2c469, 0x6d4a12 } },
-    { "phosphor", "a green one",
-      0x000d04, 0x011406, 0x4dff88, 0x23854a, 0x0f4a26, 0x9dffbf, 0x38c96b, 0x0b4d25, 0xd9ffe6, 0x03200d, 0x5cf08f, 0x9dffbf, 0xd2ff9d, 0xf2ffd9, 0x9dffbf,
-      { 0x4dff88, 0x1f9e4d, 0xa6ffc6, 0x35c96c, 0x17733a, 0x7de8a2, 0x1c5e35 } },
-    { "paper", "light and warm",
-      0xf2ece0, 0xfaf6ed, 0x3b352c, 0x8c8272, 0xcfc4b0, 0xb4552d, 0x6d6252, 0xe9d8b8, 0x2a241b, 0xe6ddcb, 0x51483b, 0x3f7d3a, 0xa8690a, 0xbe2f2f, 0xb4552d,
-      { 0x2f6fae, 0x7a4fa3, 0x1c8274, 0xb8651b, 0xb04378, 0x7c7a1e, 0x8f8777 } },
-    { "snow", "light and cool",
-      0xe9eef4, 0xffffff, 0x25303d, 0x77869a, 0xc3cfdc, 0x1769c2, 0x4b5b6e, 0xcfe2f8, 0x10202f, 0xdbe4ee, 0x33455a, 0x1d7f45, 0xa86400, 0xc62839, 0x1769c2,
-      { 0x1f6fd0, 0x7c4dcc, 0x0f8a7d, 0xc26612, 0xbf3f86, 0x827a12, 0x7d8a9b } },
-    { "contrast", "the strongest contrast",
-      0x000000, 0x000000, 0xffffff, 0xc0c0c0, 0x909090, 0xffff00, 0xffffff, 0xffff00, 0x000000, 0x303030, 0xffffff, 0x00ff60, 0xffd000, 0xff6060, 0x00ffff,
-      { 0x40a0ff, 0xd080ff, 0x00ffc0, 0xff9a20, 0xff70c0, 0xffff40, 0xb0b0b0 } },
-    { "terminal", "the colors of your own terminal",
+    { "terminal",
       CDEF, CDEF, CDEF, CI(8), CI(8), CI(14), CDEF, CI(4), CI(15), CI(0), CI(7), CI(2), CI(3), CI(1), CI(6),
       { CI(12), CI(13), CI(14), CI(11), CI(9), CI(10), CI(8) } },
 };
-const int nthemes = LEN(themes);
-const Theme *T = &themes[0];
+static Theme *themes;
+int nthemes;
+const Theme *T = &own[0];
 
-int theme_find(const char *name)
+const Theme *theme_get(int i) { return &themes[i]; }
+int theme_current(void) { return (int)(T - themes); }
+void theme_use(int i) { T = &themes[i]; }
+
+void themes_load(struct dk_config *shared)
 {
-    for (int i = 0; i < nthemes; i++) if (!strcmp(themes[i].name, name)) return i;
-    return -1;
+    static const u8 cat[NCAT] = { DK_S3, DK_S4, DK_S8, DK_S6, DK_S2, DK_S5, DK_FAINT };
+    dk_load(shared);
+    free(themes);
+    nthemes = dk_theme_count();
+    themes = xmalloc((size_t)nthemes * sizeof *themes);
+    for (int i = 0; i < nthemes; i++) {
+        const struct dk_theme *d = dk_theme_get(i);
+        const u32 *c = d->c;
+        Theme *t = &themes[i];
+        if (d->kind == DK_DEFAULT || d->kind == DK_TERMINAL) *t = own[d->kind == DK_TERMINAL];
+        else {
+            *t = (Theme){ d->name, c[DK_BG], c[DK_PANEL], c[DK_TEXT], c[DK_DIM], c[DK_LINE], c[DK_ACCENT], dk_mix(c[DK_DIM], c[DK_TEXT], 0.5),
+                          c[DK_SEL_BG], c[DK_SEL_FG], c[DK_LINE], c[DK_TEXT], c[DK_GOOD], c[DK_WARN], c[DK_BAD], c[DK_ACCENT], { 0 } };
+            for (int k = 0; k < NCAT; k++) t->cat[k] = dk_mix(c[cat[k]], c[DK_BRIGHT], d->kind == DK_LIGHT ? 0.3 : 0);   /* pale colors are hard to read as text */
+        }
+        if (!shared->background) t->bg = t->panel = CDEF;
+    }
+    T = &themes[0];
 }
+
+int theme_find(const char *name) { return dk_theme_find(name); }
 
 typedef struct { u32 ch, fg, bg; int attr; } Cell;
 static Cell *back, *front;
