@@ -18,6 +18,8 @@ begins at the other end:
   connections, failing or slow name lookups, passwords sent without
   encryption, old TLS, lost packets, port scans. The journal explains each one
   and what to do about it.
+* **Explained in practice.** Press `h` on anything: what it is, whether it
+  matters, and what to do about it, with commands that you can try.
 * **What is new.** dcprobe learns which programs talk with whom, and tells when
   a program uses the network for the first time, connects somewhere it never
   has, or gets a visitor that it has not had.
@@ -31,6 +33,8 @@ begins at the other end:
 ![The journal explains a finding](screenshots/journal.png)
 
 The names and addresses in the screenshots are made up (`dcprobe --demo`).
+
+![h explains what is selected](screenshots/explain.png)
 
 ## Build
 
@@ -85,6 +89,10 @@ ssh host sudo tcpdump -Uw - 'not port 22' | dcprobe -r -
 | `-q`, `--quiet` | only write, with `-w` |
 | `-m`, `--memory MB` | memory for packets, the oldest are dropped (default 256) |
 | `-t`, `--theme NAME`, `--themes` | color theme, list of themes |
+| `--compare A B` | what changed between two reports or capture files |
+| `--explain WORD` | what a word means in practice, `list` shows them all |
+| `--alarm COMMAND`, `--alarm-level L` | run a command when something is found |
+| `--fine FILE` | where to remember findings that you marked as fine |
 | `--known FILE`, `--no-known` | where to remember what is usual, or do not remember |
 | `-l`, `--list` | list the interfaces |
 | `--demo` | made-up traffic |
@@ -96,6 +104,8 @@ ssh host sudo tcpdump -Uw - 'not port 22' | dcprobe -r -
 | `1` `2` `3` `4` | Overview, Packets, Who, Journal |
 | `Tab`, `z` | next window, one window on the whole screen |
 | `Enter`, `Esc` | closer look, one step back |
+| `h` | explain what is selected |
+| `a` | this finding is fine, do not tell it again |
 | `/` | filter |
 | `f`, `n` | find text in the bytes, next hit |
 | `s` | content of the conversation, `x` there shows hex |
@@ -111,6 +121,80 @@ ssh host sudo tcpdump -Uw - 'not port 22' | dcprobe -r -
 The mouse works too: click windows, rows, column headings and tabs,
 double-click for `Enter`, drag over the traffic. Hold `Shift` to select text
 in most terminals.
+
+## What does it mean in practice?
+
+You do not need to know networks to use dcprobe. Select a row in any window and
+press `h`:
+
+| Select | and `h` tells |
+|---|---|
+| a conversation | what happened, whether anything needs your attention, and what its state, service and delay mean |
+| a finding | why it was told, when it matters, what to do, and commands to try |
+| a line of the story, a packet or a field | what the computers say to each other with it |
+| a service | what it is for, and whether it is safe |
+
+The commands only look at things. dcprobe never runs them, you do.
+
+The same without the windows:
+
+```sh
+dcprobe --explain "no answer"
+dcprobe --explain RST
+dcprobe --explain list
+```
+
+### The signs
+
+| | |
+|---|---|
+| `●` `○` | the conversation is open, or opening or quiet |
+| `✓` | finished as it should |
+| `×` | failed. **Refused**: the computer is there, the service is not. **No answer**: nobody said anything. **Cut**: ended in the middle, often harmless |
+| `→` `←` | this computer began, or the other side did |
+| `■` `▲` `●` in findings | serious, a problem, worth knowing |
+
+### Finding out what is wrong
+
+**The internet is slow.**
+1. Look at the Findings. "Packets get lost" and "Slow name lookup" are the usual reasons.
+2. Press `o` until the conversations are ordered by delay. If all of them are
+   slow, the reason is near you. If only one is, the reason is that server.
+3. Run `ping` to your own router. If that is slow or loses packets, it is the Wi-Fi.
+4. Look at Who (`3`): perhaps a program is using the whole connection.
+
+**A program cannot connect.**
+1. Start dcprobe, type `/` and `app:` with the name of the program, and try again
+   in the program.
+2. *Nothing appears*: the program did not even try, so look at its settings.
+3. *No such name*: the address is written wrong, or something blocks it.
+4. *Refused*: the server is there, but the service is not running or the port is wrong.
+5. *No answer*: the address is wrong, the server is off, or a firewall is between.
+6. *Finished, but the program complains*: the network works. The reason is in the
+   program, the login or the certificate.
+
+**Something uses the network, and I am not doing anything.**
+1. Look at Who (`3`): the programs are ordered by traffic. `Enter` shows what one does.
+2. "again and again" in the findings means that a clock starts it: updates, mail,
+   measuring.
+3. For a name that you do not know, press `h` on the conversation or the finding.
+
+**My own service cannot be reached.**
+1. Try from the other computer, and filter with `port:` and the number.
+2. *Nothing appears*: the packets do not come this far. Look at the router and the
+   address.
+3. *Refused*: they come, but the service does not listen, or listens only to
+   127.0.0.1.
+4. *No answer*: they come, but the firewall of this computer drops them.
+
+**It worked yesterday.**
+Save a report when things work, and compare when they do not:
+
+```sh
+sudo timeout 60 dcprobe --report > good.json
+sudo timeout 60 dcprobe --report > now.json
+dcprobe --compare good.json now.json
+```
 
 ### Filter
 
@@ -130,7 +214,7 @@ Words separated by spaces must all match. `!` means not, `|` means or.
 
 `--report` writes one JSON object when the file ends or you stop with `Ctrl-C`;
 `R` does the same in the windows. It has the totals, the findings with
-explanations, every program with the hosts it talked with most, the 100 largest
+explanations, every program with the hosts it talked with most, the 1000 largest
 hosts, the services, and the 50 largest conversations. A filter limits all of it.
 Use `-j` when you want every conversation.
 
@@ -140,6 +224,35 @@ dcprobe day.pcapng --report | jq -r '.programs[] | "\(.name) \(.bytes_received)"
 
 `bytes_sent` and `bytes_received` are as seen from this computer. A `name` that
 is not known is `null`.
+
+`--compare` tells the new and missing findings, programs and hosts, and the
+programs whose traffic has grown or shrunk to a third. It also takes capture
+files, and then the filter words limit both.
+
+## Findings that are fine
+
+Press `a` on a finding that is fine for you, such as the old FTP server in your
+own cupboard. It is not told again, and neither are others that say the same
+thing. It stays in the journal, where `a` takes the mark away. The marks are in
+`~/.local/state/dcprobe/fine`, one on each line. With a capture file or the demo
+they last until you quit, unless you give a file with `--fine`.
+
+## Alarms
+
+```sh
+sudo dcprobe --alarm 'notify-send "$DCPROBE_TEXT" "$DCPROBE_MEANING"'
+sudo dcprobe -p --alarm-level alert --alarm 'echo "$DCPROBE_TEXT" | mail -s dcprobe me' > /dev/null
+```
+
+The command is run with `sh`, as your own user and not as root. It gets these in
+the environment: `DCPROBE_LEVEL` (note, warning, alert), `DCPROBE_KIND`,
+`DCPROBE_TEXT`, `DCPROBE_MEANING`, `DCPROBE_PROGRAM`, `DCPROBE_HOST` and
+`DCPROBE_PORT`. The texts can have names that strangers chose, so **always keep the
+double quotes around them** and never pass them to `eval` or `sh -c`.
+
+Only problems ring by default; `--alarm-level note` adds what is new and what
+repeats. The same finding rings again after ten minutes at the earliest, a finding
+marked as fine never, and the filter words on the command line limit it.
 
 ## What is new
 
@@ -226,6 +339,8 @@ allowed to.
   tools can read the files as usual.
 * Encrypted content stays encrypted; only the name of the server is readable,
   and not even that with Encrypted Client Hello.
+* "again and again" is told after seven visits at even intervals of five seconds or
+  more. A program that waits a random time is not noticed.
 * Fragmented IP packets are shown one by one and not put together. Tunnels
   (GRE, VXLAN) are not opened.
 * `-i any` can show a packet several times when it passes several interfaces,

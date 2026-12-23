@@ -7,7 +7,7 @@
 typedef struct { i64 t; u8 *d; u16 len; const char *app; } Ev;
 static Ev *q;
 static int nq, capq;
-static i64 next_session;
+static i64 next_session, next_agent;
 static u64 rs = 0x9e3779b97f4a7c15ull;
 static u16 port_no = 40000;
 
@@ -403,6 +403,18 @@ static void mdns(i64 t)
     udp(t, ME, 5353, g, 5353, b, n, NULL);
 }
 
+/* A program that reports to its maker, every eight seconds to save your time. */
+static void agent(i64 t)
+{
+    static const u8 ip[4] = { 192, 0, 2, 61 };
+    Conn c = conn(t, ip, 443, 24 * MSEC, "sync-agent");
+    tls_open(&c, "status.example.net", 0x0304);
+    bulk(&c, 0, 400, 0, 100000);
+    c.t += c.rtt;
+    bulk(&c, 1, 150, 0, 100000);
+    bye(&c);
+}
+
 static void session(i64 t)
 {
     static int k;
@@ -432,10 +444,12 @@ void demo_start(i64 from)
     S.mine[0] = addr_make(4, ME);
     S.nmine = 1;
     next_session = from;
+    next_agent = from + SEC;
 }
 
 void demo_run(i64 until)
 {
+    for (; next_agent <= until; next_agent += 8 * SEC) agent(next_agent);
     while (next_session <= until) {
         session(next_session);
         next_session += (400 + rnd(1700)) * MSEC;

@@ -239,6 +239,17 @@ bool home_config(char *out, size_t size)
     return (size_t)snprintf(out, size, "%s/.config/dcprobe/config", home) < size;
 }
 
+/* A file that the program keeps for itself; makes the directories. */
+bool home_state(const char *name, char *out, size_t size)
+{
+    const char *state = getenv("XDG_STATE_HOME"), *home = getenv("HOME");
+    int n = state && state[0] == '/' ? snprintf(out, size, "%s/dcprobe/%s", state, name)
+          : home && home[0] == '/' ? snprintf(out, size, "%s/.local/state/dcprobe/%s", home, name) : -1;
+    if (n < 0 || (size_t)n >= size) { out[0] = 0; return false; }
+    for (char *s = out + 1; (s = strchr(s, '/')); s++) { *s = 0; mkdir(out, 0700); *s = '/'; }
+    return true;
+}
+
 void json_str(FILE *f, const char *s)
 {
     fputc('"', f);

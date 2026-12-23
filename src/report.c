@@ -3,7 +3,7 @@
 #include "dcprobe.h"
 #include <time.h>
 
-#define TOP_HOSTS 100
+#define TOP_HOSTS 1000
 #define TOP_FLOWS 50
 #define APP_HOSTS 10
 
@@ -17,7 +17,7 @@ typedef struct {
 } Sum;
 typedef struct { Sum *s; int n, cap; int *tab; u32 ntab; } Sums;
 
-typedef struct { char *text; const char *kind, *why; char app[20], to[96]; u8 sev; u32 count; i64 t0, t1; } Find;
+typedef struct { char *text; const char *kind; const Advice *why; char app[20], to[96]; u8 sev; u32 count; i64 t0, t1; } Find;
 
 static Sums apps, hosts, svcs, pairs;
 static Find *finds;
@@ -130,8 +130,16 @@ static int pair_cmp(const void *a, const void *b)           /* by program, then 
 
 /* ---- collecting ---------------------------------------------------------- */
 
-void report_begin(void)
+static const Filter *want;
+static u32 next_ev;                   /* counts also the dropped ones */
+
+static void on_end(Flow *f) { if (filter_match(want, f)) report_flow(f); }
+
+void report_begin(const Filter *f)
 {
+    want = f;
+    next_ev = 0;
+    S.on_flow_end = f ? on_end : NULL;
     sums_free(&apps);
     sums_free(&hosts);
     sums_free(&svcs);
@@ -139,6 +147,23 @@ void report_begin(void)
     for (int i = 0; i < nfinds; i++) free(finds[i].text);
     nfinds = ntop = 0;
     memset(&all, 0, sizeof all);
+}
+
+/* Events wait a while, because the program is often found a little later. */
+void report_poll(bool every)
+{
+    if (next_ev < S.evdropped) next_ev = S.evdropped;
+    for (; next_ev - S.evdropped < (u32)S.nev; next_ev++) {
+        const Event *e = &S.ev[next_ev - S.evdropped];
+        if (!every && S.t1 - e->t < 5 * SEC) break;
+        if (e->flow ? filter_match(want, e->flow) : !want->n) report_event(e);
+    }
+}
+
+void report_finish(void)
+{
+    report_poll(true);
+    for (int i = 0; i < S.nflows; i++) on_end(S.flows[i]);
 }
 
 void report_flow(const Flow *f)
@@ -259,7 +284,11 @@ bool report_write(FILE *o, const char *source, const char *filter)
         fputc(',', o);
         put_name(o, "to", x->to);
         fputc(',', o);
-        put_name(o, "meaning", x->why);
+        put_name(o, "meaning", x->why->why);
+        fputc(',', o);
+        put_name(o, "matters", x->why->care);
+        fputc(',', o);
+        put_name(o, "advice", x->why->todo);
         fputc('}', o);
     }
     fputs("\n],\n\"programs\":[", o);

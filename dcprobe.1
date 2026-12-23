@@ -42,6 +42,24 @@ Memory for packets; the oldest are dropped. Default 256.
 .BR \-t ", " \-\-theme " \fINAME\fR"
 Color theme. \fB\-\-themes\fR lists them.
 .TP
+.BR \-\-compare " \fIBEFORE AFTER\fR"
+Tell what changed between two reports or capture files: findings, programs,
+hosts and amounts.
+.TP
+.BR \-\-explain " \fIWORD\fR"
+Tell what a state, a service, a field or another word means in practice.
+\fBlist\fR shows all of them.
+.TP
+.BR \-\-alarm " \fICOMMAND\fR"
+Run this with \fBsh\fR when something is found in live traffic. See ALARMS.
+.TP
+.BR \-\-alarm\-level " \fILEVEL\fR"
+The lowest level that runs the command: \fBnote\fR, \fBwarning\fR (default) or
+\fBalert\fR.
+.TP
+.BR \-\-fine " \fIFILE\fR"
+Remember in this file the findings that were marked as fine with the \fBa\fR key.
+.TP
 .BR \-\-known " \fIFILE\fR"
 Remember in this file which programs usually talk with whom. Needed to compare
 and learn from capture files; otherwise they are not compared.
@@ -65,7 +83,18 @@ Words must all match; \fB!\fR means not and \fB|\fR means or. A word can be
 limited with \fBapp:\fR, \fBhost:\fR, \fBport:\fR, \fBproto:\fR, \fBis:\fR,
 \fBbytes>\fR and \fBtime>\fR.
 .SH KEYS
-Press \fB?\fR in the program.
+Press \fB?\fR in the program. \fBh\fR explains what is selected.
+.SH ALARMS
+The command gets the finding in the environment variables
+.BR DCPROBE_LEVEL ,
+.BR DCPROBE_KIND ,
+.BR DCPROBE_TEXT ,
+.BR DCPROBE_MEANING ,
+.BR DCPROBE_PROGRAM ,
+.BR DCPROBE_HOST " and"
+.BR DCPROBE_PORT .
+Keep double quotes around them, because the texts can have names that strangers
+chose. The same finding does not run the command again in ten minutes.
 .SH FILES
 .TP
 .I ~/.config/dcprobe/config
@@ -74,6 +103,9 @@ remembering what is usual.
 .TP
 .I ~/.local/state/dcprobe/known
 Which programs usually talk with whom. Delete it to begin again.
+.TP
+.I ~/.local/state/dcprobe/fine
+Findings that were marked as fine, one on each line.
 .TP
 .I ~/.config/dc/config
 Optional settings shared by the dc programs:

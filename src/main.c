@@ -30,6 +30,11 @@ static const char HELP[] =
     "  -m, --memory MB        memory for packets, oldest are dropped (default 256)\n"
     "  -t, --theme NAME       color theme, see --themes\n"
     "      --themes           list the themes\n"
+    "      --compare A B      what changed between two reports or capture files\n"
+    "      --explain WORD     what a word means in practice; \"list\" shows them all\n"
+    "      --alarm COMMAND    run this when something is found (see the README)\n"
+    "      --alarm-level L    from note, warning (default) or alert\n"
+    "      --fine FILE        where to remember findings that you marked as fine\n"
     "      --known FILE       where to remember who usually talks with whom\n"
     "      --no-known         do not remember, and do not tell what is new\n"
     "  -l, --list             list the interfaces\n"
@@ -103,20 +108,6 @@ static void json_flow(Flow *f)
     puts("}");
 }
 
-static void report_end_flow(Flow *f) { if (filter_match(&filter, f)) report_flow(f); }
-
-/* Events wait a while, because the program is often found a little later. */
-static void report_sweep(bool all)
-{
-    static u32 next;                                        /* counts also the dropped ones */
-    if (next < S.evdropped) next = S.evdropped;
-    for (; next - S.evdropped < (u32)S.nev; next++) {
-        const Event *e = &S.ev[next - S.evdropped];
-        if (!all && S.t1 - e->t < 5 * SEC) break;
-        if (e->flow ? filter_match(&filter, e->flow) : !filter.n) report_event(e);
-    }
-}
-
 static void json_sweep(bool all)
 {
     static i64 last;
@@ -127,6 +118,30 @@ static void json_sweep(bool all)
         bool over = f->state >= ST_DONE ? S.t1 - f->t1 > 2 * SEC : f->proto != P_TCP && S.t1 - f->t1 > 60 * SEC;
         if (!f->json_done && (all || over)) json_flow(f);
     }
+}
+
+static int explain(const char *word)
+{
+    static const char *lead[] = { "", "  ", "  ", "  ", "  ", "  $ " };
+    Doc d = { 0 };
+    if (!strcmp(word, "list")) guide_list(&d);
+    else if (!guide_word(&d, word)) {
+        fprintf(stderr, "dcprobe: there is no explanation for \"%s\". These have one: dcprobe --explain list\n", word);
+        return 1;
+    }
+    for (int i = 0; i < d.n; i++) {
+        const char *s = d.l[i].s, *l = lead[d.l[i].kind];
+        if (i && d.l[i].kind == D_HEAD) putchar('\n');
+        while (*s) {                                        /* lines of 78 characters */
+            int w = 78 - (int)strlen(l), n = (int)strlen(s);
+            if (n > w) { n = w; while (n && s[n] != ' ') n--; if (!n) n = w; }
+            printf("%s%.*s\n", l, n, s);
+            s += n;
+            while (*s == ' ') s++;
+            if (d.l[i].kind != D_HEAD) l = "  ";
+        }
+    }
+    return 0;
 }
 
 static void list_interfaces(void)
@@ -151,17 +166,19 @@ static void load_config(const struct dk_config *shared)
 
 int main(int argc, char **argv)
 {
-    enum { O_THEMES = 1000, O_DEMO, O_COLORS, O_ASCII, O_NOMOUSE, O_REPORT, O_KNOWN, O_NOKNOWN };
+    enum { O_THEMES = 1000, O_DEMO, O_COLORS, O_ASCII, O_NOMOUSE, O_REPORT, O_KNOWN, O_NOKNOWN, O_COMPARE, O_EXPLAIN, O_ALARM, O_LEVEL, O_FINE };
     static const struct option lo[] = {
         { "interface", 1, 0, 'i' }, { "read", 1, 0, 'r' }, { "write", 1, 0, 'w' }, { "print", 0, 0, 'p' }, { "json", 0, 0, 'j' },
         { "count", 1, 0, 'c' }, { "quiet", 0, 0, 'q' }, { "memory", 1, 0, 'm' }, { "theme", 1, 0, 't' }, { "themes", 0, 0, O_THEMES },
         { "list", 0, 0, 'l' }, { "demo", 0, 0, O_DEMO }, { "colors", 1, 0, O_COLORS }, { "ascii", 0, 0, O_ASCII },
         { "report", 0, 0, O_REPORT }, { "known", 1, 0, O_KNOWN }, { "no-known", 0, 0, O_NOKNOWN },
+        { "compare", 0, 0, O_COMPARE }, { "explain", 1, 0, O_EXPLAIN }, { "alarm", 1, 0, O_ALARM }, { "alarm-level", 1, 0, O_LEVEL }, { "fine", 1, 0, O_FINE },
         { "no-mouse", 0, 0, O_NOMOUSE }, { "help", 0, 0, 'h' }, { "version", 0, 0, 'V' }, { 0, 0, 0, 0 } };
-    const char *iface = NULL, *file = NULL, *out = NULL, *theme = NULL, *known = NULL;
+    const char *iface = NULL, *file = NULL, *out = NULL, *theme = NULL, *known = NULL, *alarm = NULL, *fine = NULL;
     char words[512] = "", ifbuf[40], err[200];
-    int mode = M_UI, c, colors = -1;
-    bool no_mouse = false, no_known = false;
+    int mode = M_UI, c, colors = -1, level = SV_WARN;
+    const char *two[2] = { NULL, NULL };
+    bool no_mouse = false, no_known = false, comparing = false;
     struct dk_config shared;
     u64 count = 0, memory = 256;
     bool demo = false;
@@ -182,6 +199,14 @@ int main(int argc, char **argv)
         }
         case 't': theme = optarg; break;
         case O_REPORT: mode = M_REPORT; break;
+        case O_COMPARE: comparing = true; break;
+        case O_EXPLAIN: return explain(optarg);
+        case O_ALARM: alarm = optarg; break;
+        case O_LEVEL:
+            level = !strcmp(optarg, "note") ? SV_NOTE : !strcmp(optarg, "warning") ? SV_WARN : !strcmp(optarg, "alert") ? SV_BAD : -1;
+            if (level < 0) die("--alarm-level is note, warning or alert");
+            break;
+        case O_FINE: fine = optarg; break;
         case O_KNOWN: known = optarg; break;
         case O_NOKNOWN: no_known = true; break;
         case O_THEMES:
@@ -199,14 +224,21 @@ int main(int argc, char **argv)
         default: fputs("Try: dcprobe --help\n", stderr); return 2;
     }
     if (colors != -1 && colors != 0 && colors != 16 && colors != 256 && colors != 1 << 24) die("--colors is 0, 16, 256 or 24bit");
+    if (comparing) {
+        if (file || iface || demo || out || argc - optind < 2) die("--compare needs two files: reports or captures");
+        two[0] = argv[optind++];
+        two[1] = argv[optind++];
+        mode = M_REPORT;
+    }
     for (; optind < argc; optind++) {
-        if (!file && !iface && !demo && !access(argv[optind], R_OK)) { file = argv[optind]; continue; }
+        if (!file && !iface && !demo && !comparing && !access(argv[optind], R_OK)) { file = argv[optind]; continue; }
         if (!file && !words[0] && strstr(argv[optind], ".pcap")) die("%s: %s", argv[optind], strerror(errno));
         size_t l = strlen(words);
         snprintf(words + l, sizeof words - l, "%s%s", l ? " " : "", argv[optind]);
     }
     if (!filter_parse(words, &filter)) die("filter: %s", filter.err);
     if (file && (iface || demo)) die("choose one of a file, an interface and the demo");
+    if (alarm && (file || comparing)) die("--alarm works with live traffic");
     if (mode == M_QUIET && !out) die("--quiet needs --write FILE");
     if (mode == M_UI && (!isatty(1) || (!file && !isatty(0)))) mode = M_PRINT;
 
@@ -220,7 +252,7 @@ int main(int argc, char **argv)
     term_colors = colors >= 0 ? colors : mode == M_UI || isatty(1) ? color_detect() : 0;
     Reader rd;
     Writer wr = { 0 };
-    bool live = !file && !demo;
+    bool live = !file && !demo && !comparing;
     if (live && !cap_start()) die("could not start the helper process");
     user_home();
     themes_load(&shared);                                   /* after the rights of root are gone */
@@ -231,6 +263,7 @@ int main(int argc, char **argv)
     term_mouse = !no_mouse && shared.mouse != 0;
 
     store_init((mode == M_UI ? memory : MIN(memory, 64)) << 20);
+    if (comparing) return compare(two[0], two[1], &filter);
     if (live) {
         if (!iface) { iface_default(ifbuf, sizeof ifbuf); iface = ifbuf; }
         if (!cap_open(iface, err, sizeof err)) {
@@ -246,6 +279,9 @@ int main(int argc, char **argv)
         if (known) die("%s is not a file that --known made", known);
         fputs("dcprobe: the file of usual connections cannot be read, new ones are not told\n", stderr);
     }
+    if (fine) { if (!accept_open(fine)) die("%s is not a file that dcprobe made", fine); }
+    else if (live && home_state("fine", cfg, sizeof cfg) && !accept_open(cfg)) fputs("dcprobe: the file of findings that are fine cannot be read\n", stderr);
+    if (alarm) alarm_open(alarm, level, &filter, mode == M_UI);
     if (file && !reader_open(&rd, file)) die("%s", rd.err);
     if (out && !writer_open(&wr, out, false)) die(errno == EEXIST ? "%s exists already, choose another name" : "cannot write %s", out);
 
@@ -253,6 +289,7 @@ int main(int argc, char **argv)
         UiOpts o = { iface, file, words, demo, file ? &rd : NULL, out ? &wr : NULL };
         int rc = ui_run(&o);
         known_close(false);
+        alarm_close();
         if (out && !writer_close(&wr)) { fprintf(stderr, "dcprobe: writing %s failed\n", out); rc = 1; }
         return rc;
     }
@@ -260,7 +297,7 @@ int main(int argc, char **argv)
     /* Plain modes: no windows, packets are forgotten soon after they are shown. */
     bool tty = isatty(1);
     if (mode == M_JSON) { S.on_event = json_event; S.on_flow_end = json_flow; }
-    if (mode == M_REPORT) { S.on_flow_end = report_end_flow; report_begin(); }
+    if (mode == M_REPORT) report_begin(&filter);
     if (mode == M_REPORT && live) fprintf(stderr, "Watching %s, Ctrl-C ends and writes the report\n", iface);
     if (mode == M_QUIET) fprintf(stderr, "Writing to %s, stop with Ctrl-C\n", out);
     i64 fast = demo && count ? now_real() : 0;              /* a wanted number of packets needs no waiting */
@@ -299,17 +336,17 @@ int main(int argc, char **argv)
             if (out) fflush(wr.f);
         }
         if (mode == M_JSON) json_sweep(false);
-        if (mode == M_REPORT) report_sweep(false);
+        if (mode == M_REPORT) report_poll(false);
         if (tty || !file) fflush(stdout);
     }
     if (live) cap_stats();
     known_close(true);
+    alarm_close();
     if (mode == M_JSON) json_sweep(true);
     if (mode == M_REPORT) {
         char src[300];
         snprintf(src, sizeof src, "%s%.250s", live ? "interface " : file ? "" : "demo", live ? iface : file ? file : "");
-        report_sweep(true);
-        for (int i = 0; i < S.nflows; i++) report_end_flow(S.flows[i]);
+        report_finish();
         if (!report_write(stdout, src, words)) rc = 1;
     }
     if (S.drops) fprintf(stderr, "dcprobe: %llu packets were lost because the computer was too busy\n", (unsigned long long)S.drops);

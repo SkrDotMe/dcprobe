@@ -25,28 +25,71 @@ static int nopening, capopening;
 typedef struct { Flow *f; i64 t; u32 pkt; u16 id, port, type; char q[128]; } Ask;
 static Ask asks[256];
 
-static const char
-    W_REFUSED[] = "The other computer answered, but nothing is listening on that port. The service may be stopped, or the port may be wrong.",
-    W_NOANSWER[] = "The opening packet got no reply at all. The computer may be off, the address may be wrong, or a firewall drops the traffic silently.",
-    W_CUT[] = "One side ended the connection abruptly instead of saying goodbye. Common when a program is closed or a service restarts. If it repeats, look at the server or a firewall between.",
-    W_PASS[] = "Anyone on the way can read this password. Change it, and use the encrypted version of the service (HTTPS, SFTP, IMAPS). dcprobe does not show the password here.",
-    W_PLAIN[] = "This web traffic is not encrypted. Everybody on the way can read and change it.",
-    W_OLDTLS[] = "TLS versions before 1.2 have known weaknesses and most programs refuse them. The server or the client needs an update.",
-    W_NXDOMAIN[] = "The name server says that this name does not exist. Usually a typing error, an old setting, or a blocked name.",
-    W_DNSFAIL[] = "The name server could not answer. The problem is in the name server or in the domain, not in the program that asked.",
-    W_DNSLOST[] = "The question got no reply in five seconds. Programs seem to hang when this happens. Check the name server address and the network.",
-    W_DNSSLOW[] = "Every new connection waits for the name server first, so a slow one makes everything feel slow.",
-    W_LOSSY[] = "Many packets had to be sent again. Weak Wi-Fi, a full link or a bad cable loses packets, and that slows the transfer down.",
-    W_STALL[] = "The receiver asked the sender to wait, because the program does not read fast enough. The network is not the bottleneck.",
-    W_SCAN[] = "One computer tries many ports of another in a short time. That is how somebody looks for open services. It is fine if you started it yourself.",
-    W_ARP[] = "This address has moved to another network card. Normal after changing a device or a router. If it goes back and forth, two devices share an address, or somebody is redirecting traffic.",
-    W_HTTPERR[] = "The web server answered with an error. 4xx means that the request was wrong, 5xx that the server failed.",
-    W_ICMP[] = "A computer or a router on the way reports that a packet could not be delivered.",
-    W_TLSALERT[] = "The encryption could not be agreed on. Typical reasons are an untrusted certificate or no common version.",
-    W_DNS[] = "Before a program can connect, it asks a name server for the address behind the name.",
-    W_TLS[] = "The connection is encrypted. The name of the server is still visible, the content is not.",
-    W_HTTP[] = "A web request without encryption. The path and the content are readable in the packets.",
-    W_TCP[] = "A new connection was accepted by the other side.";
+/* What a finding means, whether it matters, and what to try. See command_for. */
+static const Advice
+    W_REFUSED = { "The other computer answered at once, but nothing is listening on that port.",
+        "The network works. The service is stopped, or the port is wrong. What needed the service does not work until it is back.",
+        "Check that the service is running on the computer that refused.", { "R:nc -vz %h %p", "L:ss -ltnp 'sport = :%p'", "L:systemctl --failed" } },
+    W_NOANSWER = { "The opening packet got no reply at all, not even a no.",
+        "The computer may be off, the address may be wrong, or a firewall drops the traffic silently. The program probably hung for a while because of this.",
+        "See whether the computer answers to anything else. If it does, suspect a firewall.", { "R:ping -c 3 %h", "R:nc -vz -w 3 %h %p", "L:sudo nft list ruleset" } },
+    W_CUT = { "One side ended the connection abruptly instead of saying goodbye.",
+        "Common when a program is closed or a service restarts, and then harmless. If it repeats, look at the server or a firewall between.",
+        "If a program complained at the same time, look at the log of the server.", { "R:nc -vz %h %p", "L:journalctl --since -15min -p warning" } },
+    W_PASS = { "A password was sent so that anyone on the way can read it. dcprobe does not show the password here.",
+        "In your own home network the risk is small. In a cafe, at work or on the internet, consider the password stolen.",
+        "Change the password, and use the encrypted version of the service: HTTPS, SFTP or IMAPS.", { NULL } },
+    W_PLAIN = { "This web traffic is not encrypted. Everybody on the way can read and change it.",
+        "Fine for something public that you only read. Never log in or download programs like this.",
+        "Try whether the server has an encrypted version.", { "curl -sI https://%u/" } },
+    W_OLDTLS = { "The connection uses a version of TLS from before 1.2. Those have known weaknesses, and most programs refuse them.",
+        "Usually an old device or a server that nobody has updated. The content is still hidden from casual eyes, but not from a skilled attacker.",
+        "Update the older side. This tells whether the server knows a newer version:", { "openssl s_client -connect %u:%p -tls1_2 </dev/null" } },
+    W_NXDOMAIN = { "The name server says that this name does not exist.",
+        "Usually a typing error, an old setting, or a name that an ad blocker blocks. The network itself works.",
+        "If the name looks right, ask for it yourself. If it looks strange, find out which program wants it.", { "getent hosts %n", "resolvectl query %n" } },
+    W_DNSFAIL = { "The name server could not find out the answer.",
+        "The problem is in the name server or in the domain, not in the program that asked. If only one name fails, the owner of the name has the problem.",
+        "Try another name. If that fails too, change the name server for a while.", { "resolvectl query %n", "resolvectl status" } },
+    W_DNSLOST = { "The question got no reply in five seconds.",
+        "Programs seem to hang when this happens, because they cannot begin before they know the address. One lost question now and then is normal.",
+        "If it repeats, check that the name server can be reached.", { "ping -c 3 %h", "resolvectl status" } },
+    W_DNSSLOW = { "A name lookup took more than half a second.",
+        "Every new connection waits for the name server first, so a slow one makes everything feel slow. A single slow answer is normal, because the name server had to ask others.",
+        "If most lookups are slow, try another name server.", { "resolvectl statistics", "ping -c 5 %h" } },
+    W_LOSSY = { "Many packets had to be sent again, because they did not arrive.",
+        "Weak Wi-Fi, a full link or a bad cable loses packets. Downloads are slow and calls stutter.",
+        "First compare with your own router. If that loses packets too, the problem is in your home network; if not, further away.", { "ping -c 50 -i 0.2 %h", "ip route show default", "ip -s link" } },
+    W_STALL = { "The receiver asked the sender to wait, because the program does not read fast enough.",
+        "The network is not the bottleneck. A busy program, a slow disk or a paused video does this, and it is often harmless.",
+        "If something feels slow, look at what the receiving computer is doing.", { "top" } },
+    W_SCAN = { "One computer tries many ports of another in a short time. That is how somebody looks for open services.",
+        "Fine if you or your security software started it. From the internet it happens to everybody all the time. From inside your own network, find out which device it is.",
+        "Look at what is open on this computer, and close what you do not need.", { "ss -ltnp", "ip neigh" } },
+    W_ARP = { "This address has moved to another network card.",
+        "Normal after changing a device or a router. If it goes back and forth, two devices have the same address, or somebody is redirecting the traffic.",
+        "See which device has the address now. The address of the card is on a sticker on most devices.", { "ip neigh" } },
+    W_HTTPERR = { "The web server answered with an error.",
+        "4xx means that the request was wrong: 401 needs a login, 403 is forbidden, 404 does not exist. 5xx means that the server failed. The network works in both cases.",
+        "See what the server answers to you.", { "curl -sI http://%u/" } },
+    W_ICMP = { "A computer or a router on the way reports that a packet could not be delivered.",
+        "Now and then it is normal. If a program does not work at the same time, this is probably the reason.",
+        "See which way the packets go.", { "ip route", "ping -c 3 %h" } },
+    W_TLSALERT = { "The encryption could not be agreed on, so the connection failed.",
+        "Typical reasons are a certificate that has expired or is not trusted, a wrong clock, or no common version.",
+        "Check the date of this computer first, then the certificate of the server.", { "date", "openssl s_client -connect %u:%p -servername %h </dev/null" } },
+    W_DNS = { "Before a program can connect, it asks a name server for the address behind the name.",
+        NULL,
+        NULL, { NULL } },
+    W_TLS = { "The connection is encrypted. The name of the server is still visible, the content is not.",
+        NULL,
+        NULL, { NULL } },
+    W_HTTP = { "A web request without encryption. The path and the content are readable in the packets.",
+        NULL,
+        NULL, { NULL } },
+    W_TCP = { "A new connection was accepted by the other side.",
+        NULL,
+        NULL, { NULL } };
 
 void store_init(u64 memlimit)
 {
@@ -88,6 +131,8 @@ void store_clear(void)
     S.tln = 0;
     memset(S.tl, 0, TL_N * sizeof *S.tl);
     S.purges++;
+    repeat_clear();
+    alarm_clear();
 }
 
 Pkt *pkt_get(u32 id)
@@ -204,7 +249,7 @@ void flow_set_app(Flow *f, const char *app, int pid)
 
 /* ---- events ------------------------------------------------------------ */
 
-void event_add(i64 t, Sev sev, const char *kind, Flow *f, const char *why, const char *fmt, ...)
+void event_add(i64 t, Sev sev, const char *kind, Flow *f, const Advice *why, const char *fmt, ...)
 {
     char buf[320];
     va_list ap;
@@ -214,6 +259,7 @@ void event_add(i64 t, Sev sev, const char *kind, Flow *f, const char *why, const
     if (sev >= SV_NOTE)                                     /* the same problem again is not news */
         for (int i = S.nev - 1, k = 0; i >= 0 && k < 400; i--, k++)
             if (S.ev[i].kind == kind && t - S.ev[i].t < 60 * SEC && !strcmp(S.ev[i].text, buf)) return;
+    bool fine = sev >= SV_NOTE && accepted(kind, buf);
     if (S.nev == MAX_EVENTS) {
         int cut = MAX_EVENTS / 4;
         for (int i = 0; i < cut; i++) {
@@ -230,13 +276,15 @@ void event_add(i64 t, Sev sev, const char *kind, Flow *f, const char *why, const
     }
     Event *e = &S.ev[S.nev++];
     e->t = t;
-    e->sev = (u8)sev;
+    e->sev = fine ? SV_INFO : (u8)sev;
+    e->orig = (u8)sev;
+    e->accepted = fine;
     e->kind = kind;
     e->why = why;
     e->flow = f;
     e->pkt = f ? f->last : 0;
     e->text = xstrdup(buf);
-    if (sev >= SV_NOTE) S.findings++;
+    if (e->sev >= SV_NOTE) S.findings++;
     if (S.on_event) S.on_event(e);
 }
 
@@ -314,7 +362,7 @@ static void scan_check(Flow *f, i64 t)
     h->scan_said = true;
     flow_label(f, 0, who, sizeof who);
     flow_label(f, 1, to, sizeof to);
-    event_add(t, SV_BAD, "scan", f, W_SCAN, "Port scan: %s is trying many ports of %s", who, to);
+    event_add(t, SV_BAD, "scan", f, &W_SCAN, "Port scan: %s is trying many ports of %s", who, to);
 }
 
 static Flow *flow_new(const Info *in, u32 h, i64 t, int *dir)
@@ -434,10 +482,10 @@ static void on_dns(Flow *f, const Info *in, const u8 *p, i64 t, u32 id)
     int rc = q.flags & 15;
     char s[320];
     summary(p, &(Info){ .proto = P_UDP, .ports = true, .sport = 53, .paylen = in->paylen, .paywire = in->paywire }, NULL, s, sizeof s);
-    if (rc == 3) event_add(t, SV_NOTE, "dns", f, W_NXDOMAIN, "No such name: %.200s", q.q);
-    else if (rc) event_add(t, SV_WARN, "dns", f, W_DNSFAIL, "Name lookup failed, %s: %.200s", dns_rcode(rc), q.q);
-    else event_add(t, SV_INFO, "dns", f, W_DNS, "%s%s%s%s", s, took >= 0 ? "  (" : "", took >= 0 ? d : "", took >= 0 ? ")" : "");
-    if (took > 500 * MSEC) event_add(t, SV_NOTE, "dns", f, W_DNSSLOW, "Slow name lookup, %s: %.200s", d, q.q);
+    if (rc == 3) event_add(t, SV_NOTE, "dns", f, &W_NXDOMAIN, "No such name: %.200s", q.q);
+    else if (rc) event_add(t, SV_WARN, "dns", f, &W_DNSFAIL, "Name lookup failed, %s: %.200s", dns_rcode(rc), q.q);
+    else event_add(t, SV_INFO, "dns", f, &W_DNS, "%s%s%s%s", s, took >= 0 ? "  (" : "", took >= 0 ? d : "", took >= 0 ? ")" : "");
+    if (took > 500 * MSEC) event_add(t, SV_NOTE, "dns", f, &W_DNSSLOW, "Slow name lookup: %.200s (%s)", q.q, d);
 }
 
 static void set_name(Flow *f, const char *name)
@@ -461,8 +509,8 @@ static void on_tls(Flow *f, const Tls *x, bool client, i64 t)
     f->tls_said = true;
     flow_label(f, 1, who, sizeof who);
     snprintf(f->note, sizeof f->note, "encrypted, %s", tls_ver(x->ver));
-    if (x->ver < 0x0303) event_add(t, SV_WARN, "tls", f, W_OLDTLS, "Old encryption, %s: %s", tls_ver(x->ver), who);
-    else event_add(t, SV_INFO, "tls", f, W_TLS, "Secure connection to %s (%s)", who, tls_ver(x->ver));
+    if (x->ver < 0x0303) event_add(t, SV_WARN, "tls", f, &W_OLDTLS, "Old encryption, %s: %s", tls_ver(x->ver), who);
+    else event_add(t, SV_INFO, "tls", f, &W_TLS, "Secure connection to %s (%s)", who, tls_ver(x->ver));
 }
 
 /* Collects the start of a TCP stream until the TLS hello is complete. */
@@ -509,7 +557,7 @@ static void on_quic(Flow *f, const u8 *p, int n, i64 t)
             f->cat = C_WEB;
             flow_label(f, 1, who, sizeof who);
             snprintf(f->note, sizeof f->note, "encrypted, QUIC");
-            event_add(t, SV_INFO, "tls", f, W_TLS, "Secure connection to %s (QUIC)", who);
+            event_add(t, SV_INFO, "tls", f, &W_TLS, "Secure connection to %s (QUIC)", who);
         }
     }
     if (f->tls_said || f->qtries > 8) {
@@ -535,7 +583,7 @@ static void on_http(Flow *f, int dir, const u8 *p, int n, i64 t)
         l = MIN(l, sizeof f->note - 10);
         snprintf(f->note + l, sizeof f->note - l, " -> %d", code);
         flow_label(f, 1, who, sizeof who);
-        if (code >= 400) event_add(t, code >= 500 ? SV_WARN : SV_NOTE, "http", f, W_HTTPERR, "Web error %s from %s", f->note[0] == ' ' ? f->note + 4 : f->note, who);
+        if (code >= 400) event_add(t, code >= 500 ? SV_WARN : SV_NOTE, "http", f, &W_HTTPERR, "Web error %s from %s", f->note[0] == ' ' ? f->note + 4 : f->note, who);
         return;
     }
     char *h = strstr(line, " HTTP/1.");
@@ -551,10 +599,10 @@ static void on_http(Flow *f, int dir, const u8 *p, int n, i64 t)
     if (q) snprintf(q, sizeof line - (size_t)(q - line), "?...");
     snprintf(f->note, sizeof f->note, "%.80s", line);
     flow_label(f, 1, who, sizeof who);
-    event_add(t, SV_INFO, "http", f, W_HTTP, "%.160s  on %s", line, who);
-    if (!addr_private(&f->b)) event_add(t, SV_NOTE, "plain", f, W_PLAIN, "Unencrypted web traffic to %s", who);
+    event_add(t, SV_INFO, "http", f, &W_HTTP, "%.160s  on %s", line, who);
+    if (!addr_private(&f->b)) event_add(t, SV_NOTE, "plain", f, &W_PLAIN, "Unencrypted web traffic to %s", who);
     if (http_header(p, n, "Authorization", tmp, sizeof tmp) && !strncasecmp(tmp, "Basic ", 6))
-        event_add(t, SV_BAD, "password", f, W_PASS, "Password sent without encryption to %s (HTTP)", who);
+        event_add(t, SV_BAD, "password", f, &W_PASS, "Password sent without encryption to %s (HTTP)", who);
 }
 
 static void on_text(Flow *f, const u8 *p, int n, i64 t)
@@ -578,7 +626,7 @@ static void on_text(Flow *f, const u8 *p, int n, i64 t)
     }
     if (!pass) return;
     flow_label(f, 1, who, sizeof who);
-    event_add(t, SV_BAD, "password", f, W_PASS, "Password sent without encryption to %s (%s)", who, f->svc);
+    event_add(t, SV_BAD, "password", f, &W_PASS, "Password sent without encryption to %s (%s)", who, f->svc);
 }
 
 static void on_tcp(Flow *f, Pkt *pk, const Info *in, int dir, const u8 *p, i64 t)
@@ -593,7 +641,7 @@ static void on_tcp(Flow *f, Pkt *pk, const Info *in, int dir, const u8 *p, i64 t
             if (f->syns == 1) f->rtt = t - f->tsyn;
             if (!f->encrypted && strcmp(f->svc, "HTTP")) {
                 flow_label(f, 1, who, sizeof who);
-                event_add(t, SV_INFO, "tcp", f, W_TCP, "Connected to %s (%s, port %d)", who, f->svc, f->bp);
+                event_add(t, SV_INFO, "tcp", f, &W_TCP, "Connected to %s (%s, port %d)", who, f->svc, f->bp);
             }
         }
     }
@@ -607,13 +655,13 @@ static void on_tcp(Flow *f, Pkt *pk, const Info *in, int dir, const u8 *p, i64 t
             if (dir == 1) {
                 f->state = ST_REFUSED;
                 if (!f->ha || scan_ports(f->ha) <= 4)       /* a port scan is told once, not port by port */
-                    event_add(t, SV_WARN, "refused", f, W_REFUSED, "Connection refused by %s, port %d", who, f->bp);
+                    event_add(t, SV_WARN, "refused", f, &W_REFUSED, "Connection refused by %s, port %d", who, f->bp);
             } else f->state = ST_DONE;
         } else if (f->state == ST_OPEN) {
             f->state = f->fin[0] || f->fin[1] ? ST_DONE : ST_RESET;
             if (f->state == ST_RESET && dir == 1) {
                 flow_label(f, 0, from, sizeof from);
-                event_add(t, SV_NOTE, "cut", f, W_CUT, "%s cut the connection from %s, port %d", who, from, f->bp);
+                event_add(t, SV_NOTE, "cut", f, &W_CUT, "%s cut the connection from %s, port %d", who, from, f->bp);
             }
         }
     }
@@ -629,20 +677,20 @@ static void on_tcp(Flow *f, Pkt *pk, const Info *in, int dir, const u8 *p, i64 t
             if (!f->lossy_said && f->retr >= 15 && f->retr * 33 > all) {
                 f->lossy_said = true;
                 flow_label(f, 1, who, sizeof who);
-                event_add(t, SV_WARN, "loss", f, W_LOSSY, "Packets get lost on the way to %s", who);
+                event_add(t, SV_WARN, "loss", f, &W_LOSSY, "Packets get lost on the way to %s", who);
             }
         }
     }
     if (!in->win && !(fl & (TF_RST | TF_SYN | TF_FIN)) && !f->stall_said) {
         f->stall_said = true;
         flow_label(f, dir, who, sizeof who);
-        event_add(t, SV_NOTE, "stall", f, W_STALL, "%s cannot keep up and asks to wait", who);
+        event_add(t, SV_NOTE, "stall", f, &W_STALL, "%s cannot keep up and asks to wait", who);
     }
     int n = in->paylen;
     if (n <= 0 || pk->flags & PF_RETR) return;
     if (n == 7 && p[0] == 21 && p[1] == 3 && be16(p + 3) == 2 && p[5] == 2 && !(f->tls_said && f->tlsver >= 0x0304)) {
         flow_label(f, 1, who, sizeof who);
-        event_add(t, SV_WARN, "tls", f, W_TLSALERT, "Encryption failed with %s (alert %d%s)", who, p[6],
+        event_add(t, SV_WARN, "tls", f, &W_TLSALERT, "Encryption failed with %s (alert %d%s)", who, p[6],
                   p[6] == 48 || p[6] == 42 || p[6] == 46 ? ", certificate not trusted" : p[6] == 45 ? ", certificate expired" : p[6] == 70 ? ", version not supported" : "");
     }
     stream_head(f, dir, in, p, t);
@@ -658,7 +706,7 @@ static void on_arp(Flow *f, const Info *in, const u8 *d, i64 t)
     const u8 *mac = d + in->l3 + 8;
     if (h->hasmac && memcmp(h->mac, mac, 6)) {
         Addr m = addr_make(2, mac);
-        event_add(t, SV_WARN, "arp", f, W_ARP, "%s moved to another device, %s", addr_str(&in->src, x, sizeof x), addr_str(&m, y, sizeof y));
+        event_add(t, SV_WARN, "arp", f, &W_ARP, "%s moved to another device, %s", addr_str(&in->src, x, sizeof x), addr_str(&m, y, sizeof y));
     }
     memcpy(h->mac, mac, 6);
     h->hasmac = true;
@@ -674,7 +722,7 @@ static void on_icmp(Flow *f, const Info *in, i64 t)
     snprintf(f->note, sizeof f->note, "%s", s);
     if (v6 ? in->itype == 1 || in->itype == 3 : in->itype == 3 || in->itype == 11) {
         flow_label(f, addr_eq(&in->src, &f->b), who, sizeof who);
-        event_add(t, SV_NOTE, "icmp", f, W_ICMP, "%s, says %s", s, who);
+        event_add(t, SV_NOTE, "icmp", f, &W_ICMP, "%s, says %s", s, who);
     }
 }
 
@@ -771,16 +819,18 @@ void store_tick(i64 t)
         if (f->state == ST_OPENING && t - f->tsyn > 3 * SEC) {
             f->state = ST_NOANSWER;
             flow_label(f, 1, who, sizeof who);
-            if (!f->ha || scan_ports(f->ha) <= 4) event_add(t, SV_WARN, "no answer", f, W_NOANSWER, "No answer from %s, port %d", who, f->bp);
+            if (!f->ha || scan_ports(f->ha) <= 4) event_add(t, SV_WARN, "no answer", f, &W_NOANSWER, "No answer from %s, port %d", who, f->bp);
         }
         if (f->state != ST_OPENING) opening[i--] = opening[--nopening];
     }
     for (int i = 0; i < LEN(asks); i++)
         if (asks[i].f && t - asks[i].t > 5 * SEC) {
-            event_add(t, SV_WARN, "dns", asks[i].f, W_DNSLOST, "Name server did not answer: %s", asks[i].q);
+            event_add(t, SV_WARN, "dns", asks[i].f, &W_DNSLOST, "Name server did not answer: %s", asks[i].q);
             asks[i].f = NULL;
         }
     known_tick(t);
+    repeat_tick(t);
+    alarm_tick(t, false);
     if (S.nflows > MAX_FLOWS) {
         if (S.nflows > MAX_FLOWS * 2) while (chead != ctail) evict_chunk();
         purge(t);

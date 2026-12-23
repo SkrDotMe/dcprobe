@@ -13,7 +13,7 @@
 
 enum { V_OVER, V_PKTS, V_WHO, V_LOG, NVIEW };
 enum { W_TRAFFIC, W_FIND, W_FLOWS, W_STORY, W_FACTS, W_PKTS, W_TREE, W_HEX, W_APPS, W_HOSTS, W_SVCS, W_DEVS, W_LOG, W_WHY, NWIN };
-enum { POP_NONE, POP_HELP, POP_THEME, POP_IFACE, POP_STREAM };
+enum { POP_NONE, POP_HELP, POP_THEME, POP_IFACE, POP_STREAM, POP_DOC };
 enum { IN_NONE, IN_FILTER, IN_FIND, IN_SAVE, IN_REPORT };
 enum { SORT_NEW, SORT_NAME, SORT_SVC, SORT_UP, SORT_DOWN, SORT_RTT, SORT_APP, NSORT };
 
@@ -71,6 +71,7 @@ static Line *lines;
 static int nlines, caplines;
 static bool stream_hex;
 static char stream_title[200];
+static Doc page, why;
 
 static int input;
 static char ibuf[256], find_str[64];
@@ -738,6 +739,33 @@ static int wrap(int x, int y, int w, int maxy, const char *s, u32 fg)
     return y;
 }
 
+/* Draws a page from line top on, and returns the number of all its lines. */
+static int doc_lines(const Doc *d, int x, int y, int w, int h, int top)
+{
+    int row = 0;
+    for (int i = 0; i < d->n; i++) {
+        const char *s = d->l[i].s;
+        DocKind k = d->l[i].kind;
+        int in = h > 12 && k != D_HEAD ? 2 : 0, lead = k == D_CMD ? 2 : 0;
+        u32 fg = k == D_HEAD ? T->title : k == D_NOTE ? T->warn : k == D_GOOD || k == D_TODO ? T->good : k == D_CMD ? T->accent : T->fg;
+        if (k == D_HEAD && i) row++;
+        for (bool first = true; *s; first = false) {
+            char b[400];
+            int room = MAX(1, w - in - lead), n = (int)strlen(s);
+            if (n > room) { n = room; while (n > 0 && s[n] != ' ') n--; if (!n) n = room; }
+            snprintf(b, sizeof b, "%.*s", MIN(n, 399), s);
+            if (row >= top && row < top + h) {
+                if (lead && first) put(x + in, y + row - top, '$', T->dim, T->panel, 0);
+                text(x + in + lead, y + row - top, room, b, fg, T->panel, k == D_HEAD ? A_BOLD : 0);
+            }
+            row++;
+            s += n;
+            while (*s == ' ') s++;
+        }
+    }
+    return row;
+}
+
 static void draw_log(void)
 {
     char t[64], b[32];
@@ -763,7 +791,10 @@ static void draw_log(void)
     if (w->h < 3 || !nevl) return;
     const Event *e = &S.ev[evl[MIN(win[W_LOG].sel, nevl - 1)]];
     int y = wrap(w->x + 2, w->y + 1, w->w - 4, w->y + w->h - 1, e->text, sev_color(e->sev == SV_INFO ? SV_NOTE : e->sev));
-    y = wrap(w->x + 2, y, w->w - 4, w->y + w->h - 1, e->why, T->fg);
+    doc_clear(&why);
+    if (e->accepted) doc_add(&why, D_NOTE, "Marked as fine by you, so it is not told. The a key takes the mark away.");
+    guide_event(&why, e, false);
+    y += doc_lines(&why, w->x + 2, y, w->w - 4, w->y + w->h - 1 - y, 0);
     if (e->flow && y < w->y + w->h - 1) {
         char x[64], z[64];
         snprintf(t, sizeof t, "%s", state_name[e->flow->state]);
@@ -816,7 +847,7 @@ static void layout(void)
             place(W_SVCS, 0, y + b, a, H - b); place(W_DEVS, a, y + b, W - a, H - b);
         }
     } else {
-        int h = H >= 14 ? 7 : 0;
+        int h = H >= 30 ? 13 : H >= 20 ? 9 : H >= 14 ? 7 : 0;
         place(W_LOG, 0, y, W, H - h);
         if (h) place(W_WHY, 0, y + H - h, W, h);
     }
@@ -867,7 +898,7 @@ static void draw_hints(void)
 {
     static const char *h[NWIN] = {
         [W_TRAFFIC] = "\x01<- ->\x02 move  \x01" "Enter\x02 mark start and end  \x01+ -\x02 zoom time  \x01" "Esc\x02 clear",
-        [W_FIND] = "\x01" "Enter\x02 explain",
+        [W_FIND] = "\x01" "Enter\x02 journal  \x01" "a\x02 this is fine",
         [W_FLOWS] = "\x01" "Enter\x02 packets  \x01s\x02 content  \x01o\x02 order  \x01/\x02 filter",
         [W_STORY] = "\x01" "Enter\x02 packets  \x01s\x02 content",
         [W_PKTS] = "\x01" "Enter\x02 fields  \x01s\x02 content  \x01" "f\x02 find  \x01w\x02 save  \x01" "End\x02 follow",
@@ -875,7 +906,7 @@ static void draw_hints(void)
         [W_HEX] = "\x01" "f\x02 find  \x01" "Esc\x02 back",
         [W_APPS] = "\x01" "Enter\x02 show only this", [W_HOSTS] = "\x01" "Enter\x02 show only this",
         [W_SVCS] = "\x01" "Enter\x02 show only this", [W_DEVS] = "\x01" "Enter\x02 show only this",
-        [W_LOG] = "\x01" "Enter\x02 conversation  \x01" "e\x02 findings only  \x01/\x02 filter",
+        [W_LOG] = "\x01" "Enter\x02 conversation  \x01" "e\x02 findings only  \x01" "a\x02 this is fine",
     };
     int y = hint_y = scr_h - 1, x = 1;
     char s[400];
@@ -893,7 +924,7 @@ static void draw_hints(void)
         return;
     }
     if (msg_until > now_mono()) { text(1, y, scr_w - 2, msg, msg_bad ? T->bad : T->good, T->bar, A_BOLD); return; }
-    snprintf(s, sizeof s, "%s%s", h[focus[view]] ? h[focus[view]] : "", "  \x01Tab\x02 next window  \x01z\x02 zoom  \x01Space\x02 pause  \x01q\x02 quit");
+    snprintf(s, sizeof s, "%s%s", h[focus[view]] ? h[focus[view]] : "", "  \x01h\x02 explain  \x01Tab\x02 next window  \x01z\x02 zoom  \x01Space\x02 pause  \x01q\x02 quit");
     bool key = false;
     for (const char *p = s; *p && x < scr_w - 1; p++) {
         if (*p == 1) key = true;
@@ -905,6 +936,10 @@ static void draw_hints(void)
 /* ---- popups -------------------------------------------------------------- */
 
 static const char *help[] = {
+    "#Learning",
+    "h|explain what is selected: what it is, whether it",
+    "|matters, and what to do",
+    "a|this finding is fine, do not tell it again",
     "#Moving around",
     "1 2 3 4|Overview, Packets, Who, Journal",
     "Tab|next window (Shift-Tab: previous)",
@@ -928,6 +963,12 @@ static const char *help[] = {
     "t|choose the theme",
     "x|forget everything and begin again",
     "q|quit",
+    "#Signs",
+    "\xe2\x97\x8f \xe2\x97\x8b|open, or opening and quiet",
+    "\xe2\x9c\x93|finished as it should",
+    "\xc3\x97|failed: refused, no answer or cut",
+    "\xe2\x86\x92 \xe2\x86\x90|this computer began, or the other side did",
+    "\xe2\x96\xa0 \xe2\x96\xb2 \xe2\x97\x8f|finding: serious, a problem, worth knowing",
     "#Mouse",
     "|Click, double-click, wheel. Drag over the traffic",
     "|to see only that time. Shift selects text.",
@@ -1078,6 +1119,20 @@ static void draw_stream(void)
     }
 }
 
+static void draw_doc(void)
+{
+    int w = MIN(92, scr_w - 2), room = scr_h - 4, all = doc_lines(&page, 0, 0, w - 4, 1 << 20, 1 << 24);
+    int h = MIN(all, room) + 2, x = (scr_w - w) / 2, y = MAX(1, (scr_h - h) / 2);
+    pop_rows = h - 2;
+    pop_top = pop_sel = MAX(0, MIN(pop_sel, all - pop_rows));
+    box(x, y, w, h, true, "What does it mean?", all > pop_rows ? "arrows scroll, Esc closes" : "Esc closes");
+    doc_lines(&page, x + 2, y + 1, w - 4, pop_rows, pop_top);
+    if (all > pop_rows && pop_rows > 1) {
+        int len = MAX(1, pop_rows * pop_rows / all), at = pop_top * (pop_rows - len) / (all - pop_rows);
+        for (int i = 0; i < len; i++) put(x + w - 1, y + 1 + at + i, 0x2503, T->focus, T->panel, 0);
+    }
+}
+
 static void draw(void)
 {
     scr_begin();
@@ -1101,6 +1156,7 @@ static void draw(void)
     else if (pop == POP_THEME) draw_theme();
     else if (pop == POP_IFACE) draw_iface();
     else if (pop == POP_STREAM) draw_stream();
+    else if (pop == POP_DOC) draw_doc();
     scr_flush();
     dirty = false;
 }
@@ -1193,7 +1249,7 @@ static void report_to(const char *path)
         return;
     }
     refresh();
-    report_begin();
+    report_begin(NULL);
     for (int i = 0; i < nlist; i++) report_flow(list[i]);
     for (int i = 0; i < S.nev; i++) {
         const Event *e = &S.ev[i];
@@ -1233,6 +1289,63 @@ static void choose_iface(const char *name)
     say(false, "Listening to %s", name);
 }
 
+/* The finding that is selected in the window of findings or in the journal. */
+static int sel_event(void)
+{
+    const Win *w = &win[focus[view]];
+    if (focus[view] == W_LOG) return nevl ? evl[MIN(w->sel, nevl - 1)] : -1;
+    if (focus[view] != W_FIND || !w->count) return -1;
+    for (int i = S.nev - 1, k = 0; i >= 0; i--)
+        if (S.ev[i].sev >= SV_NOTE && in_range(S.ev[i].t) && (S.ev[i].flow ? S.ev[i].flow->vis : !filter.n) && k++ == w->sel) return i;
+    return -1;
+}
+
+static void accept_key(void)
+{
+    int i = sel_event();
+    if (i < 0) { say(true, "Choose a finding first, in Findings or in the Journal"); return; }
+    if (S.ev[i].orig < SV_NOTE) { say(true, "This is not a finding, only a note in the journal"); return; }
+    bool fine = !S.ev[i].accepted;
+    if (!accept_set(&S.ev[i], fine)) say(true, "Marked, but it could not be saved");
+    else if (!fine) say(false, "This is told again");
+    else say(false, accept_kept() ? "Marked as fine, not told again. It stays in the journal, where a takes the mark away." : "Marked as fine until you quit. It stays in the journal, where a takes the mark away.");
+    refresh();
+}
+
+/* Explains what is selected. */
+static void explain_key(void)
+{
+    int f = focus[view], i = sel_event();
+    const Win *w = &win[f];
+    const Flow *fl = flow_by_id(selflow);
+    const Pkt *p = pkt_get(selpkt);
+    doc_clear(&page);
+    if (f == W_TRAFFIC) guide_topic(&page, "The traffic over time", "categories");
+    else if (i >= 0) { guide_event(&page, &S.ev[i], true); if (S.ev[i].flow) guide_flow(&page, S.ev[i].flow, &S.ev[i]); }
+    else if (f == W_FIND || f == W_LOG) guide_topic(&page, "Findings", "finding");
+    else if (f == W_FLOWS && fl) guide_flow(&page, fl, NULL);
+    else if (f == W_STORY && story.n) { guide_packet(&page, story.s[MIN(w->sel, story.n - 1)].text, story.flow); guide_topic(&page, "How to read the story", "story"); }
+    else if (f == W_PKTS && p) {
+        Info in;
+        char s[320];
+        pkt_info(p, &in);
+        summary(p->data, &in, p->flow->svc, s, sizeof s);
+        guide_packet(&page, s, p->flow);
+        if (p->flags & PF_RETR) guide_topic(&page, "This packet was sent again", "sent again");
+        guide_service(&page, p->flow->svc);
+    } else if (f == W_TREE && tree.n) {
+        int k = MIN(w->sel, tree.n - 1), t = k;
+        while (t > 0 && tree.f[t].depth) t--;
+        guide_field(&page, tree.f[k].text, tree.f[t].text);
+    } else if (f == W_HEX) guide_topic(&page, "Bytes", "bytes");
+    else if (f == W_APPS) guide_topic(&page, "Programs", "program");
+    else if (f == W_HOSTS || f == W_DEVS) guide_topic(&page, f == W_HOSTS ? "Who this computer talked with" : "Addresses in the local network", "address");
+    else if (f == W_SVCS && w->count) guide_service(&page, grp[2].g[w->sel].name);
+    if (!page.n) { say(true, "Choose something first, then h explains it"); return; }
+    pop = POP_DOC;
+    pop_sel = pop_top = 0;
+}
+
 static void enter_key(void)
 {
     int f = focus[view];
@@ -1249,9 +1362,8 @@ static void enter_key(void)
             refresh();
         }
     } else if (f == W_FIND && w->count) {
-        int k = 0;
-        for (int i = S.nev - 1; i >= 0; i--)
-            if (S.ev[i].sev >= SV_NOTE && in_range(S.ev[i].t) && (S.ev[i].flow ? S.ev[i].flow->vis : !filter.n) && k++ == w->sel) { selev = S.evdropped + (u32)i + 1; break; }
+        int i = sel_event();
+        if (i >= 0) selev = S.evdropped + (u32)i + 1;
         go(V_LOG);
     } else if (f == W_FLOWS && fl) { set_lock(selflow); follow = false; selpkt = fl->first; focus[V_PKTS] = W_PKTS; go(V_PKTS); }
     else if (f == W_STORY && story.n) { set_lock(selflow); follow = false; selpkt = story.s[w->sel].pkt; focus[V_PKTS] = W_PKTS; go(V_PKTS); }
@@ -1370,7 +1482,7 @@ static void pop_key(int k)
         else if (pop == POP_IFACE) choose_iface(ifs[pop_sel].name);
         pop = POP_NONE;
         break;
-    case K_ESC: case 'q': case '?': case 's': case 'i':
+    case K_ESC: case 'q': case '?': case 's': case 'i': case 'h':
         if (pop == POP_THEME) theme_use(theme_before);
         pop = POP_NONE;
         break;
@@ -1415,7 +1527,9 @@ static void normal_key(int k)
     case 'e': only_findings = !only_findings; selev = 0; win[W_LOG].sel = 0; go(V_LOG); break;
     case 's': open_stream(); break;
     case 't': pop = POP_THEME; pop_sel = theme_before = theme_current(); pop_top = 0; break;
-    case '?': case 'h': case K_F1: pop = POP_HELP; pop_sel = pop_top = 0; break;
+    case 'h': explain_key(); break;
+    case 'a': accept_key(); break;
+    case '?': case K_F1: pop = POP_HELP; pop_sel = pop_top = 0; break;
     case 'i':
         if (O->file || O->demo) { say(true, "There is no interface to choose when reading %s", O->file ? "a file" : "the demo"); break; }
         nifs = 0; if_t = 0;

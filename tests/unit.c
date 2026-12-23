@@ -69,6 +69,46 @@ static void sites(void)
     }
 }
 
+static void guides(void)
+{
+    Doc d = { 0 };
+    Flow f;
+    char c[300];
+    for (int port = 1; port < 65536; port++)                /* every service has an explanation */
+        for (int proto = P_TCP; proto <= P_UDP; proto += P_UDP - P_TCP) {
+            const char *s = port_service(proto, port, NULL);
+            if (s && !guide_word(&d, s)) { printf("no explanation for %s\n", s); OK(!"service"); }
+        }
+    for (int i = ST_NONE; i < NSTATE; i++) OK(guide_word(&d, state_name[i]));
+    OK(!guide_word(&d, "nosuchword") && !guide_word(&d, ""));
+    doc_clear(&d);
+
+    /* Names in commands come from the network. */
+    memset(&f, 0, sizeof f);
+    f.b = addr_make(4, (const u8 *)"\300\000\002\001");
+    f.bp = 443;
+    snprintf(f.name, sizeof f.name, "www.example.com");
+    OK(command_for("nc -vz %h %p", &f, NULL, c, sizeof c) && !strcmp(c, "nc -vz www.example.com 443"));
+    static const char *evil[] = { "a;reboot", "$(reboot)", "`id`", "-oProxyCommand=x", "a b", "a'b", "a|b", "a/../b" };
+    for (int i = 0; i < LEN(evil); i++) {
+        snprintf(f.name, sizeof f.name, "%s", evil[i]);
+        OK(command_for("curl https://%u/", &f, NULL, c, sizeof c) && !strcmp(c, "curl https://192.0.2.1/"));
+        snprintf(f.app, sizeof f.app, "%s", evil[i]);
+        OK(!command_for("pgrep -a %a", &f, NULL, c, sizeof c));
+        char t[80];
+        snprintf(t, sizeof t, "No such name: %s", evil[i]);
+        if (strcmp(evil[i], "a b")) OK(!command_for("getent hosts %n", &f, t, c, sizeof c));
+    }
+    OK(command_for("getent hosts %n", &f, "Slow name lookup: a.test (640 ms)", c, sizeof c) && !strcmp(c, "getent hosts a.test"));
+    OK(!command_for("ps -fp %d", &f, NULL, c, sizeof c) && !command_for("ping %h", NULL, NULL, c, sizeof c));
+
+    event_ident("dns", "Slow name lookup: a.test (640 ms)", c, sizeof c); OK(!strcmp(c, "dns\tSlow name lookup: a.test"));
+    event_ident("repeat", "x connects to y again and again (every 8.0 s)", c, sizeof c); OK(!strcmp(c, "repeat\tx connects to y again and again"));
+    event_ident("password", "Password sent to a (FTP)", c, sizeof c); OK(!strcmp(c, "password\tPassword sent to a (FTP)"));
+    event_ident("x", "(5)", c, sizeof c); OK(!strcmp(c, "x\t(5)"));
+    free(d.l);
+}
+
 static u32 rnd(u32 n) { seed = seed * 1664525 + 1013904223; return (seed >> 8) % n; }
 
 /* Damages real packets in every way and lets the sanitizers watch. */
@@ -115,6 +155,13 @@ static void fuzz(void)
         if (r % 500 == 0) {
             Stream x;
             story_update(&st, p->flow);
+            Doc doc = { 0 };
+            guide_flow(&doc, p->flow, NULL);
+            for (int i = 0; i < t.n; i++) guide_field(&doc, t.f[i].text, t.f[0].text);
+            for (int i = 0; i < st.n && i < 50; i++) guide_packet(&doc, st.s[i].text, p->flow);
+            for (int i = MAX(0, S.nev - 20); i < S.nev; i++) guide_event(&doc, &S.ev[i], true);
+            doc_clear(&doc);
+            free(doc.l);
             stream_build(p->flow, &x, 1 << 20);
             stream_free(&x);
         }
@@ -129,7 +176,7 @@ static void fuzz(void)
 int main(int argc, char **argv)
 {
     if (argc > 2) { seed = (u32)atoi(argv[2]) * 7919; fuzz(); }
-    else { crypto(); filters(); format(); sites(); }
+    else { crypto(); filters(); format(); sites(); guides(); }
     printf("%d checks, %d failed\n", checks, bad);
     return bad != 0;
 }

@@ -5,7 +5,6 @@
 #include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
-#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -32,11 +31,19 @@ static char path[400];
 static double watched, unsaved;       /* seconds in all, and since the last save */
 static i64 last_t, last_save;
 
-static const char
-    W_NEWAPP[] = "This program has not used the network before while dcprobe was watching, or not in half a year. Fine if you just installed or started it. If you do not know the program, find out what it is.",
-    W_NEWPEER[] = "This program usually talks with the same few servers, and this one is not among them. An update or a new setting explains most of these. dcprobe does not tell about programs that talk with everybody, such as browsers.",
-    W_NEWIN[] = "The other computer has not connected to this program before. Fine if you know it. If you do not, check who may reach this service.",
-    W_LEARN[] = "dcprobe first watches for an hour, in one or many runs, to know which programs talk with whom. After that it tells when something happens for the first time.";
+static const Advice
+    W_NEWAPP = { "This program has not used the network before while dcprobe was watching, or not in half a year.",
+        "Fine if you just installed, updated or started it. If you do not know the program, find out what it is.",
+        "See what the program is and what started it.", { "ps -fp %d", "systemctl status %d", "pgrep -a %a" } },
+    W_NEWPEER = { "This program usually talks with the same few servers, and this one is not among them.",
+        "An update or a new setting explains most of these. dcprobe does not tell about programs that talk with everybody, such as browsers.",
+        "If the name of the server does not tell you anything, look at what the program is doing.", { "ps -fp %d", "whois %h" } },
+    W_NEWIN = { "Another computer used a service of this computer for the first time.",
+        "Fine if you know the other computer. If you do not, check who may reach this service.",
+        "See who is connected now, and which services are open.", { "ss -tnp 'sport = :%p'", "ss -ltnp" } },
+    W_LEARN = { "dcprobe first watches for an hour, in one or many runs, to know which programs talk with whom. After that it tells when something happens for the first time.",
+        NULL,
+        NULL, { NULL } };
 
 static int today(void) { return (int)(time(NULL) / 86400); }
 
@@ -167,11 +174,6 @@ static bool load(double *seconds)
     return ok;
 }
 
-static void make_dirs(void)
-{
-    for (char *s = path + 1; (s = strchr(s, '/')); s++) { *s = 0; mkdir(path, 0700); *s = '/'; }
-}
-
 /* Another dcprobe may have saved in the meantime, so its news are read first. */
 static bool save(void)
 {
@@ -201,7 +203,7 @@ static void save_or_say(i64 t)
     last_save = now_mono();
     if (!path[0] || (!dirty_known && unsaved < 1)) return;
     if (save()) { dirty_known = false; return; }
-    if (!save_said) event_add(t, SV_NOTE, "new", NULL, W_LEARN, "Cannot save what is usual here to %.200s", path);
+    if (!save_said) event_add(t, SV_NOTE, "new", NULL, &W_LEARN, "Cannot save what is usual here to %.200s", path);
     save_said = true;
 }
 
@@ -211,7 +213,7 @@ static void demo_seed(void)
 {
     static const char *seed[][2] = {
         { "firefox", "*" }, { "weather-applet", "weather.example" }, { "apt", "distro.example" }, { "chat-client", "example.org" }, { "git", "example.org" },
-        { "player", "example.fm" }, { "curl", "example.net" }, { "backup.sh", "192.168.1.5" }, { "ssh", "192.0.2.0/24" },
+        { "player", "example.fm" }, { "curl", "example.net" }, { "sync-agent", "example.net" }, { "backup.sh", "192.168.1.5" }, { "ssh", "192.0.2.0/24" },
     };
     for (int i = 0; i < LEN(seed); i++) {
         Known *k = app_get(seed[i][0], false, true);
@@ -227,11 +229,7 @@ bool known_open(const char *file, bool demo)
     if (file) { if ((size_t)snprintf(path, sizeof path, "%s", file) >= sizeof path) return false; }
     else if (demo) { demo_seed(); on = ready = told = true; return true; }
     else {
-        const char *state = getenv("XDG_STATE_HOME"), *home = getenv("HOME");
-        int n = state && state[0] == '/' ? snprintf(path, sizeof path, "%s/dcprobe/known", state)
-              : home && home[0] == '/' ? snprintf(path, sizeof path, "%s/.local/state/dcprobe/known", home) : -1;
-        if (n < 0 || (size_t)n >= sizeof path) { path[0] = 0; return true; }
-        make_dirs();
+        if (!home_state("known", path, sizeof path)) return true;
     }
     if (!load(&watched)) return false;
     ready = watched >= LEARN;
@@ -269,9 +267,9 @@ static bool look(Flow *f, i64 t, bool end)
     if (!ready || (!newapp && !newpeer)) return true;
     f->isnew = true;
     Sev sev = newapp || !k->born || t - k->born > SETTLE ? SV_NOTE : SV_INFO;
-    if (in) event_add(t, sev, "new", f, W_NEWIN, "New visitor for %s: %s", f->app, label);
-    else if (newapp) event_add(t, sev, "new", f, W_NEWAPP, "%s uses the network for the first time, to reach %s", f->app, label);
-    else event_add(t, sev, "new", f, W_NEWPEER, "%s connected to %s for the first time", f->app, label);
+    if (in) event_add(t, sev, "new", f, &W_NEWIN, "New visitor for %s: %s", f->app, label);
+    else if (newapp) event_add(t, sev, "new", f, &W_NEWAPP, "%s uses the network for the first time, to reach %s", f->app, label);
+    else event_add(t, sev, "new", f, &W_NEWPEER, "%s connected to %s for the first time", f->app, label);
     return true;
 }
 
@@ -288,7 +286,7 @@ void known_tick(i64 t)
     if (!on) return;
     if (!told) {
         told = true;
-        if (!ready) event_add(t, SV_INFO, "new", NULL, W_LEARN, "Learning what is usual here, %d minutes to go", (known_left() + 59) / 60);
+        if (!ready) event_add(t, SV_INFO, "new", NULL, &W_LEARN, "Learning what is usual here, %d minutes to go", (known_left() + 59) / 60);
     }
     if (last_t && t > last_t) {                             /* a pause is not watching */
         double s = (double)MIN(t - last_t, 60 * SEC) / 1e9;
@@ -299,7 +297,7 @@ void known_tick(i64 t)
     look_all(t, false);
     if (!ready && watched >= LEARN) {
         ready = true;
-        event_add(t, SV_INFO, "new", NULL, W_LEARN, "Learned what is usual here, from now on new things are told");
+        event_add(t, SV_INFO, "new", NULL, &W_LEARN, "Learned what is usual here, from now on new things are told");
     }
     if (now_mono() - last_save > 60 * SEC) save_or_say(t);
 }

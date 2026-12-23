@@ -125,6 +125,27 @@ see DEMO
 key x
 see Packets
 X
+scene explain "f.pcapng" <<'X' & p="$p $!"
+key h
+see In short
+see State:
+key Escape
+key 4
+key e
+key a
+see Marked as fine
+key h
+see What does it mean
+key Escape
+key 2
+key Enter
+key h
+see outermost layer
+key Escape
+key 3
+key h
+see owns the connection
+X
 scene known "--demo --known k" <<'X' & p="$p $!"
 key 4
 key End

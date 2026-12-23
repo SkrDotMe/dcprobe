@@ -57,6 +57,7 @@ const char *stristr(const char *hay, const char *needle);
 bool read_line_file(const char *path, char *out, size_t size);
 void user_home(void);
 bool home_config(char *out, size_t size);
+bool home_state(const char *name, char *out, size_t size);
 void json_str(FILE *f, const char *s);
 
 /* ---- decode.c ---------------------------------------------------------- */
@@ -168,7 +169,7 @@ typedef struct Flow {
     u8 qtries;
     u8 app_tries;
     u32 app_saved;
-    bool judged, isnew;               /* compared with what is usual; not seen before */
+    bool judged, isnew, beaten;       /* compared with what is usual; not seen before; see repeat.c */
     bool vis;                         /* passes the filter of the interface */
 } Flow;
 
@@ -182,11 +183,15 @@ typedef struct {
     u8 flags;
 } Pkt;
 
+/* why: what happened. care: does it matter. todo: what to do. cmd: see command_for. */
+typedef struct { const char *why, *care, *todo, *cmd[3]; } Advice;
 typedef enum { SV_INFO, SV_NOTE, SV_WARN, SV_BAD } Sev;
 typedef struct {
     i64 t;
-    u8 sev;
-    const char *kind, *why;
+    u8 sev, orig;                     /* orig: before the user marked it as fine */
+    bool accepted;
+    const char *kind;
+    const Advice *why;
     Flow *flow;
     u32 pkt;
     char *text;
@@ -227,7 +232,7 @@ Host *host_get(const Addr *a, bool create);
 void flow_label(const Flow *f, int side, char *out, size_t size);   /* name or address */
 int flow_dir(const Flow *f);          /* 1 outgoing, -1 incoming, 0 neither */
 void flow_set_app(Flow *f, const char *app, int pid);
-void event_add(i64 t, Sev sev, const char *kind, Flow *f, const char *why, const char *fmt, ...) PRINTF(6, 7);
+void event_add(i64 t, Sev sev, const char *kind, Flow *f, const Advice *why, const char *fmt, ...) PRINTF(6, 7);
 bool flow_failed(const Flow *f);
 
 typedef struct { i64 t, gap; u8 dir, kind; u32 n, pkt; u64 bytes; char text[96]; } Step;
@@ -248,21 +253,56 @@ void known_close(bool all);
 int known_left(void);                          /* seconds of learning to go */
 void known_site(const char *name, char *out, size_t size);
 
+/* ---- accept.c, repeat.c, alarm.c, compare.c ---------------------------- */
+
+bool accept_open(const char *file);
+bool accept_kept(void);
+bool accepted(const char *kind, const char *text);
+bool accept_set(const Event *e, bool fine);
+void event_ident(const char *kind, const char *text, char *out, size_t size);
+void repeat_tick(i64 t);
+void repeat_clear(void);
+typedef struct Filter Filter;
+void alarm_open(const char *cmd, int level, const Filter *f, bool quiet);
+void alarm_tick(i64 t, bool all);
+void alarm_clear(void);
+void alarm_close(void);
+int compare(const char *before, const char *after, const Filter *filter);
+
 /* ---- report.c ---------------------------------------------------------- */
 
 void json_time(FILE *o, i64 t);
 void json_flow_who(FILE *o, const Flow *f);
 void json_flow_all(FILE *o, const Flow *f);
-void report_begin(void);
+void report_begin(const Filter *f);            /* also begins to follow the store */
+void report_poll(bool all);
+void report_finish(void);
 void report_flow(const Flow *f);
 void report_event(const Event *e);
 bool report_write(FILE *o, const char *source, const char *filter);
+
+/* ---- guide.c ----------------------------------------------------------- */
+
+typedef enum { D_HEAD, D_TEXT, D_NOTE, D_GOOD, D_TODO, D_CMD } DocKind;
+typedef struct { DocKind kind; char *s; } DocLine;
+typedef struct { DocLine *l; int n, cap; } Doc;
+void doc_clear(Doc *d);
+void doc_add(Doc *d, DocKind kind, const char *fmt, ...) PRINTF(3, 4);
+bool guide_word(Doc *d, const char *word);     /* for --explain */
+void guide_list(Doc *d);
+void guide_event(Doc *d, const Event *e, bool title);
+void guide_flow(Doc *d, const Flow *f, const Event *shown);
+void guide_packet(Doc *d, const char *text, const Flow *f);
+void guide_field(Doc *d, const char *text, const char *layer);
+void guide_service(Doc *d, const char *svc);
+void guide_topic(Doc *d, const char *title, const char *word);
+bool command_for(const char *tmpl, const Flow *f, const char *text, char *out, size_t size);
 
 /* ---- filter.c ---------------------------------------------------------- */
 
 typedef struct { u8 key; char op; char val[64]; Addr net; int bits; double num; bool isnum; } Alt;
 typedef struct { bool neg; int n; Alt a[6]; } Term;
-typedef struct { int n; Term t[24]; char err[96]; } Filter;
+struct Filter { int n; Term t[24]; char err[96]; };
 bool filter_parse(const char *s, Filter *f);
 bool filter_match(const Filter *f, const Flow *fl);
 
