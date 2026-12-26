@@ -1003,19 +1003,21 @@ static int pop_x, pop_y, pop_w, pop_rows;
 
 static void draw_theme(void)
 {
-    int w = MIN(34, scr_w - 2), h = MIN(nthemes + 2, scr_h - 4), x = scr_w - w - 2, y = 2;
-    pop_list(nthemes, h - 2);
-    theme_use(pop_sel);
+    int w = MIN(34, scr_w - 2), h = MIN(nthemes + 3, scr_h - 4), x = scr_w - w - 2, y = 2;
+    char name[80];
+    pop_list(nthemes + 1, h - 2);                           /* the first is the shared one */
+    theme_use(pop_sel - 1);
     pop_x = x; pop_y = y + 1; pop_w = w; pop_rows = h - 2;
-    box(x, y, w, h, true, "Theme", "Enter keeps, Esc cancels");
+    box(x, y, w, h, true, "Theme", pop_sel ? "Enter only here, s for all" : "Enter keeps, Esc cancels");
     for (int r = 0; r < h - 2; r++) {
-        const Theme *t = theme_get(pop_top + r);
+        const Theme *t = theme_get(dk_choice_theme(pop_top + r - 1));
+        dk_choice_name(pop_top + r - 1, name, sizeof name);
         bool on = pop_top + r == pop_sel;
         u32 bg = on ? T->selbg : T->panel;
         fill(x + 1, y + 1 + r, w - 2, 1, bg);
         put(x + 2, y + 1 + r, on ? 0x25b8 : ' ', T->focus, bg, 0);
-        text(x + 4, y + 1 + r, w - 6, t->name, on ? T->selfg : T->fg, bg, on ? A_BOLD : 0);
-        for (int k = 0; k < NCAT; k++) if (w == 34 && strlen(t->name) < 20) put(x + 25 + k, y + 1 + r, 0x25a0, t->cat[k], t->panel, 0);
+        text(x + 4, y + 1 + r, w - 6, name, on ? T->selfg : T->fg, bg, on ? A_BOLD : 0);
+        for (int k = 0; k < NCAT; k++) if (w == 34 && strlen(name) < 21) put(x + 25 + k, y + 1 + r, 0x25a0, t->cat[k], t->panel, 0);
     }
 }
 
@@ -1177,12 +1179,13 @@ static void set_lock(u32 id)
     pl_dirty = true;
 }
 
-static void save_theme(void)
+static void save_theme(bool for_all)
 {
-    char path[400], how[100];
+    char path[400], how[100], name[80];
     if (!home_config(path, sizeof path)) return;
-    int rc = dk_save_theme(path, T->name, how, sizeof how);
-    say(rc != 0, "Theme %s, %s", T->name, how);
+    int now = dk_choice_save(path, theme_picked(), for_all, how, sizeof how);
+    if (now != DK_NO_THEME) theme_use(now);
+    say(now == DK_NO_THEME, "Theme %s, %s", dk_choice_name(theme_picked(), name, sizeof name), how);
 }
 
 static void open_stream(void)
@@ -1475,15 +1478,16 @@ static void pop_key(int k)
     case K_HOME: pop_sel = 0; break;
     case K_END: pop_sel = 1 << 24; break;
     case 'x': if (pop == POP_STREAM) { stream_hex = !stream_hex; pop_sel = 0; } break;
-    case 't': if (pop == POP_THEME) pop_sel = (pop_sel + 1) % nthemes; break;
-    case 'T': if (pop == POP_THEME) pop_sel = (pop_sel + nthemes - 1) % nthemes; break;
+    case 't': if (pop == POP_THEME) pop_sel = (pop_sel + 1) % (nthemes + 1); break;
+    case 'T': if (pop == POP_THEME) pop_sel = (pop_sel + nthemes) % (nthemes + 1); break;
     case '\r': case '\n':
-        if (pop == POP_THEME) save_theme();
+        if (pop == POP_THEME) save_theme(false);
         else if (pop == POP_IFACE) choose_iface(ifs[pop_sel].name);
         pop = POP_NONE;
         break;
     case K_ESC: case 'q': case '?': case 's': case 'i': case 'h':
-        if (pop == POP_THEME) theme_use(theme_before);
+        if (pop == POP_THEME && k == 's') save_theme(true);
+        else if (pop == POP_THEME) theme_use(theme_before);
         pop = POP_NONE;
         break;
     }
@@ -1526,7 +1530,7 @@ static void normal_key(int k)
     case '-': span_i = MAX(0, span_i - 1); break;
     case 'e': only_findings = !only_findings; selev = 0; win[W_LOG].sel = 0; go(V_LOG); break;
     case 's': open_stream(); break;
-    case 't': pop = POP_THEME; pop_sel = theme_before = theme_current(); pop_top = 0; break;
+    case 't': pop = POP_THEME; theme_before = theme_picked(); pop_sel = theme_before + 1; pop_top = 0; break;
     case 'h': explain_key(); break;
     case 'a': accept_key(); break;
     case '?': case K_F1: pop = POP_HELP; pop_sel = pop_top = 0; break;

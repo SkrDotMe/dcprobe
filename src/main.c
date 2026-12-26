@@ -158,10 +158,9 @@ static void list_interfaces(void)
 /* What all dc programs share, then the program's own file. */
 static void load_config(const struct dk_config *shared)
 {
-    char path[400], name[64];
-    if (shared->theme >= 0) theme_use(shared->theme);
+    char path[400];
     if (shared->ascii > 0) term_ascii = true;
-    if (home_config(path, sizeof path) && dk_get(path, "theme", name, sizeof name) && theme_find(name) >= 0) theme_use(theme_find(name));
+    if (home_config(path, sizeof path)) theme_use(dk_choice_own(path));
 }
 
 int main(int argc, char **argv)
@@ -212,6 +211,7 @@ int main(int argc, char **argv)
         case O_THEMES:
             user_home();
             themes_load(&shared);
+            puts("shared");
             for (int i = 0; i < nthemes; i++) puts(theme_get(i)->name);
             return 0;
         case 'l': list_interfaces(); return 0;
@@ -256,9 +256,9 @@ int main(int argc, char **argv)
     if (live && !cap_start()) die("could not start the helper process");
     user_home();
     themes_load(&shared);                                   /* after the rights of root are gone */
-    if (theme && theme_find(theme) < 0) die("there is no theme called %s, see --themes", theme);
+    if (theme && dk_choice_find(theme) == DK_NO_THEME) die("there is no theme called %s, see --themes", theme);
     load_config(&shared);
-    if (theme) theme_use(theme_find(theme));
+    if (theme) theme_use(dk_choice_find(theme));
     if (colors < 0 && term_colors && shared.color >= 0) term_colors = shared.color == 24 ? 1 << 24 : shared.color == 8 ? 256 : shared.color ? 16 : 0;
     term_mouse = !no_mouse && shared.mouse != 0;
 
