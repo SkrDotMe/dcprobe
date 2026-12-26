@@ -10,7 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define VERSION "1.0.0"
+#define VERSION "1.1.0"
 
 typedef uint8_t u8;
 typedef uint16_t u16;
@@ -366,9 +366,8 @@ extern const Theme *T;                /* the one in use */
 struct dk_config;                     /* dckit.h */
 void themes_load(struct dk_config *shared); /* must be called before the others */
 const Theme *theme_get(int i);
-int theme_current(void);
-void theme_use(int i);
-int theme_find(const char *name);     /* or -1 */
+int theme_picked(void);               /* a theme or DK_SHARED */
+void theme_use(int pick);
 
 enum { K_NONE = 0, K_ESC = 27, K_UP = 0x110000, K_DOWN, K_LEFT, K_RIGHT, K_HOME, K_END, K_PGUP, K_PGDN,
        K_DEL, K_BTAB, K_F1, K_MOUSE, K_EOF };

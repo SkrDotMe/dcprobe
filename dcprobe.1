@@ -1,4 +1,4 @@
-.TH DCPROBE 1 "December 2026" "dcprobe 1.0.0" "User Commands"
+.TH DCPROBE 1 "December 2026" "dcprobe 1.1.0" "User Commands"
 .SH NAME
 dcprobe \- see what your computer talks about on the network
 .SH SYNOPSIS
@@ -40,7 +40,8 @@ Only write, with \fB\-w\fR.
 Memory for packets; the oldest are dropped. Default 256.
 .TP
 .BR \-t ", " \-\-theme " \fINAME\fR"
-Color theme. \fB\-\-themes\fR lists them.
+Color theme, or \fBshared\fR for the one that the dc programs have in common.
+\fB\-\-themes\fR lists them.
 .TP
 .BR \-\-compare " \fIBEFORE AFTER\fR"
 Tell what changed between two reports or capture files: findings, programs,
@@ -98,7 +99,7 @@ chose. The same finding does not run the command again in ten minutes.
 .SH FILES
 .TP
 .I ~/.config/dcprobe/config
-The chosen theme. It goes before the shared one. \fBknown = off\fR turns off
+The theme chosen only for dcprobe. \fBknown = off\fR turns off
 remembering what is usual.
 .TP
 .I ~/.local/state/dcprobe/known
@@ -108,7 +109,9 @@ Which programs usually talk with whom. Delete it to begin again.
 Findings that were marked as fine, one on each line.
 .TP
 .I ~/.config/dc/config
-Optional settings shared by the dc programs:
+Optional settings shared by the dc programs. The key
+.B s
+in the choice of themes writes the theme here:
 .BR theme ,
 .BR background " (theme or terminal),"
 .BR color " (none, 16, 256 or true),"

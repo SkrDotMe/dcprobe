@@ -32,8 +32,9 @@ int nthemes;
 const Theme *T = &own[0];
 
 const Theme *theme_get(int i) { return &themes[i]; }
-int theme_current(void) { return (int)(T - themes); }
-void theme_use(int i) { T = &themes[i]; }
+static int picked = DK_SHARED;
+int theme_picked(void) { return picked; }
+void theme_use(int pick) { picked = pick; T = &themes[dk_choice_theme(pick)]; }
 
 void themes_load(struct dk_config *shared)
 {
@@ -54,10 +55,8 @@ void themes_load(struct dk_config *shared)
         }
         if (!shared->background) t->bg = t->panel = CDEF;
     }
-    T = &themes[0];
+    theme_use(DK_SHARED);
 }
-
-int theme_find(const char *name) { return dk_theme_find(name); }
 
 typedef struct { u32 ch, fg, bg; int attr; } Cell;
 static Cell *back, *front;

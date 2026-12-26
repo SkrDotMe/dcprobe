@@ -153,10 +153,12 @@ see Learning what is usual
 X
 scene themes "f.pcapng --ascii" <<'X' & p="$p $!"
 key t
+see shared (default)
+key Down
 key Down
 key Down
 key Enter
-see nord
+see Theme nord, saved for this program
 key t
 key Down
 key Escape
@@ -175,9 +177,10 @@ scene shared "f.pcapng --ascii" <<'X' || rc=1
 see paper
 key t
 key Down
-key Enter
-see saved for all dc programs
+key Down
+key s
+see Theme shared (midnight), saved for all dc programs
 X
-[ "$(cat "$dir/.config/dc/config")" = "theme = green" ] || { echo "FAIL  theme was not saved for all"; rc=1; }
+[ "$(cat "$dir/.config/dc/config")" = "theme = midnight" ] || { echo "FAIL  theme was not saved for all"; rc=1; }
 rm -rf "$dir"
 exit $rc
