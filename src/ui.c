@@ -1652,6 +1652,7 @@ int ui_run(const UiOpts *o)
     while (!quit && !quit_signal) {
         i64 now = now_mono();
         bool live = !o->file;
+        if (theme_picked() == DK_SHARED && pop != POP_THEME && dk_changed()) { theme_use(DK_SHARED); dirty = true; }   /* another dc program has saved it */
         int wait = loading && !blocked ? 0 : live ? 100 : 500;
         if (dirty) wait = MIN(wait, 20);
         struct pollfd pf[4] = { { term_fd(), POLLIN, 0 }, { live && !o->demo ? cap_fd() : -1, POLLIN, 0 }, { live && !o->demo ? owners_fd() : -1, POLLIN, 0 },
